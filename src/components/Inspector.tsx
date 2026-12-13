@@ -1,3 +1,4 @@
+import { MAX_ATTEMPTS } from "../utils/validateWorkflow";
 import { Trash2 } from "lucide-react";
 import type { LoopBlock, Step, Workflow } from "../types/workflow";
 import { stepKindOrder, stepKindPresets } from "../data/stepKinds";
@@ -85,6 +86,26 @@ function StepInspector({ workflow, step }: { workflow: Workflow; step: Step }) {
         <small>このステップで何をしてほしいかを、人に頼むつもりで書いてください。</small>
       </label>
 
+      {step.kind === "gate" && (
+        <label className="field">
+          <span>検証コマンド（任意）</span>
+          <input
+            type="text"
+            value={step.verifyCommand ?? ""}
+            placeholder="npm test"
+            maxLength={300}
+            onChange={(event) =>
+              updateStep(workflow.id, step.id, { verifyCommand: event.target.value })
+            }
+          />
+          <small>
+            Codex Runner はこのチェック内で同じコマンドの終了コード 0
+            を確認します。引用符や連結記号を使わず、信頼できるコマンドを 1
+            つ指定してください。ほかの形式では確認を指示します。
+          </small>
+        </label>
+      )}
+
       <details className="advanced">
         <summary>詳細設定(任意)</summary>
         <label className="field">
@@ -137,11 +158,11 @@ function LoopInspector({ workflow, loop }: { workflow: Workflow; loop: LoopBlock
       </label>
 
       <label className="field">
-        <span>最大繰り返し回数</span>
+        <span>試行上限（初回を含む）</span>
         <input
           type="number"
           min={1}
-          max={10}
+          max={MAX_ATTEMPTS}
           value={loop.maxIterations}
           onChange={(event) =>
             updateLoop(workflow.id, loop.id, {
@@ -149,7 +170,7 @@ function LoopInspector({ workflow, loop }: { workflow: Workflow; loop: LoopBlock
             })
           }
         />
-        <small>上限に達したら「未解決」として記録し、次のステップへ進みます。</small>
+        <small>1〜10 回。上限までに合格しなければ未解決として停止します。</small>
       </label>
 
       <label className="field">
@@ -163,8 +184,7 @@ function LoopInspector({ workflow, loop }: { workflow: Workflow; loop: LoopBlock
           }
         />
         <small>
-          ループ内に「チェック」ステップがある場合はその判定が優先されます。どちらも無いと 1
-          回で抜けてしまうので注意してください。
+          チェックがある場合は、その判定にもこの条件を含めます。チェックがない場合は条件を必ず書いてください。
         </small>
       </label>
 
@@ -186,7 +206,9 @@ function WorkflowInspector({ workflow }: { workflow: Workflow }) {
   return (
     <div className="inspector-body">
       <h3>ワークフロー設定</h3>
-      <p className="inspector-note">左のステップをクリックすると、そのステップを編集できます。</p>
+      <p className="inspector-note">
+        工程を選んで指示を編集します。「タスク」を選ぶと設定に戻れます。
+      </p>
 
       <label className="field">
         <span>名前</span>
@@ -198,13 +220,14 @@ function WorkflowInspector({ workflow }: { workflow: Workflow }) {
       </label>
 
       <label className="field">
-        <span>説明</span>
+        <span>説明・どんな時に使うか</span>
         <textarea
           rows={2}
           value={workflow.description}
           placeholder="このワークフローが何をするものか"
           onChange={(event) => updateWorkflowMeta(workflow.id, { description: event.target.value })}
         />
+        <small>Skill の選択に使われます。対象を絞り、冒頭 240 文字以内に収めてください。</small>
       </label>
 
       <label className="field">
@@ -218,8 +241,7 @@ function WorkflowInspector({ workflow }: { workflow: Workflow }) {
           onChange={(event) => updateWorkflowMeta(workflow.id, { context: event.target.value })}
         />
         <small>
-          プロジェクトの前提知識・規約・やってはいけないこと等。書き出し時に AGENTS.md / CLAUDE.md
-          と各ステップのプロンプトに反映されます。
+          すべての工程で必要な制約や参照先だけを書きます。秘密情報は含めないでください。
         </small>
       </label>
     </div>

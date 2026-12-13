@@ -37,6 +37,12 @@ export function PipelineEditor({ workflow, issues, selection, onSelect }: Pipeli
 
   const issuesFor = (targetId: string) => issues.filter((issue) => issue.targetId === targetId);
 
+  const maxTurns = workflow.blocks.reduce((count, block) => {
+    if (block.type === "step") return count + 1;
+    const judge = block.steps.some((step) => step.kind === "gate") ? 0 : 1;
+    return count + block.maxIterations * (block.steps.length + judge);
+  }, 0);
+
   const stepCard = (
     step: Step,
     controls: { onMoveUp: () => void; onMoveDown: () => void; onDelete: () => void },
@@ -51,6 +57,7 @@ export function PipelineEditor({ workflow, issues, selection, onSelect }: Pipeli
         role="button"
         tabIndex={0}
         onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             onSelect({ type: "step", stepId: step.id });
@@ -64,6 +71,9 @@ export function PipelineEditor({ workflow, issues, selection, onSelect }: Pipeli
             <span className={step.instruction.trim() ? "step-preview" : "step-preview is-empty"}>
               {instructionPreview(step)}
             </span>
+            {step.kind === "gate" && step.verifyCommand?.trim() && (
+              <code className="step-preview">{step.verifyCommand}</code>
+            )}
           </div>
           {stepIssues.length > 0 && (
             <span
@@ -91,8 +101,10 @@ export function PipelineEditor({ workflow, issues, selection, onSelect }: Pipeli
 
   return (
     <div className="pipeline">
-      <div className="pipeline-start">スタート(タスクを受け取る)</div>
-      {workflow.blocks.map((block, index) => (
+      <button type="button" className="pipeline-start" onClick={() => onSelect(null)}>
+        タスク・全体設定
+      </button>
+      {workflow.blocks.map((block) => (
         <div className="pipeline-row" key={block.id}>
           <div className="pipeline-connector">
             <ArrowDown size={16} aria-hidden="true" />
@@ -115,6 +127,7 @@ export function PipelineEditor({ workflow, issues, selection, onSelect }: Pipeli
                 role="button"
                 tabIndex={0}
                 onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return;
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
                     onSelect({ type: "loop", blockId: block.id });
@@ -179,11 +192,12 @@ export function PipelineEditor({ workflow, issues, selection, onSelect }: Pipeli
               <div className="loop-block-footer">
                 {block.exitCondition
                   ? `終了条件: ${block.exitCondition}`
-                  : "終了条件: ループ内の「チェック」が合格するまで"}
+                  : block.steps.some((step) => step.kind === "gate")
+                    ? "終了条件：すべてのチェックに合格"
+                    : "チェックか終了条件を追加してください"}
               </div>
             </div>
           )}
-          {index === workflow.blocks.length - 1 && null}
         </div>
       ))}
       <div className="pipeline-row">
@@ -214,7 +228,11 @@ export function PipelineEditor({ workflow, issues, selection, onSelect }: Pipeli
         <div className="pipeline-connector">
           <ArrowDown size={16} aria-hidden="true" />
         </div>
-        <div className="pipeline-end">完了(成果物とサマリーを出力)</div>
+        <div className="pipeline-end">
+          {issues.length
+            ? `書き出し前に ${issues.length} 件の修正が必要です`
+            : `Codex Runner は最大 ${maxTurns} ターン（再試行を含む）`}
+        </div>
       </div>
     </div>
   );

@@ -7,7 +7,10 @@ import { PipelineEditor, type BuilderSelection } from "./PipelineEditor";
 import { Inspector } from "./Inspector";
 import { ExportPanel } from "./ExportPanel";
 
-type BuilderTab = "build" | "export";
+import { RunPanel } from "./RunPanel";
+import type { RunReport } from "../export/runReport";
+
+type BuilderTab = "build" | "export" | "runs";
 
 type BuilderScreenProps = {
   workflow: Workflow;
@@ -17,6 +20,12 @@ export function BuilderScreen({ workflow }: BuilderScreenProps) {
   const { selectWorkflow } = useWorkflowStore();
   const [tab, setTab] = useState<BuilderTab>("build");
   const [selection, setSelection] = useState<BuilderSelection>(null);
+
+  const [reports, setReports] = useState<(RunReport | null)[]>([null, null]);
+  const edit = (target: BuilderSelection) => {
+    setSelection(target);
+    setTab("build");
+  };
 
   const issues = useMemo(() => validateWorkflow(workflow), [workflow]);
 
@@ -42,7 +51,7 @@ export function BuilderScreen({ workflow }: BuilderScreenProps) {
             className={tab === "build" ? "builder-tab is-active" : "builder-tab"}
             onClick={() => setTab("build")}
           >
-            作成
+            設計
           </button>
           <button
             type="button"
@@ -50,6 +59,13 @@ export function BuilderScreen({ workflow }: BuilderScreenProps) {
             onClick={() => setTab("export")}
           >
             書き出し
+          </button>
+          <button
+            type="button"
+            className={tab === "runs" ? "builder-tab is-active" : "builder-tab"}
+            onClick={() => setTab("runs")}
+          >
+            実行結果
           </button>
         </nav>
       </header>
@@ -73,12 +89,27 @@ export function BuilderScreen({ workflow }: BuilderScreenProps) {
             />
           </section>
           <aside className="builder-inspector-panel">
-            <Inspector workflow={workflow} selection={selection} />
+            <Inspector
+              key={selection?.type === "step" ? selection.stepId : selection?.blockId}
+              workflow={workflow}
+              selection={selection}
+            />
           </aside>
         </div>
       ) : (
         <div className="builder-export-layout">
-          <ExportPanel workflow={workflow} />
+          {tab === "export" ? (
+            <ExportPanel workflow={workflow} onEdit={edit} />
+          ) : (
+            <RunPanel
+              workflow={workflow}
+              reports={reports}
+              onEdit={edit}
+              onChange={(index, report) =>
+                setReports((current) => current.map((r, i) => (i === index ? report : r)))
+              }
+            />
+          )}
         </div>
       )}
     </main>
