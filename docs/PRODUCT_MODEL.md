@@ -1,57 +1,47 @@
-# Product Model (v2)
+# 製品モデルと実行の契約
 
-Harness Studio v2 was rebuilt from zero around one principle: **the intimidating
-part of agentic workflows is the jargon and the number of decisions, not the
-structure**. The structure of almost every useful workflow is simple — a
-sequence of steps, sometimes repeated until a check passes. The product model
-mirrors exactly that and nothing more.
+## 設計データ
 
-## Concepts
+`workflow.json` は引き続き `{ formatVersion: 2, generator: "harness-studio", workflow }`。保存先は `harness-studio-v2` のまま。インポート時は最上位の ID のみ新しくする。旧版の Studio では追加した任意項目が再保存時に失われるので、原本を残す。
 
-| Concept            | What it is                                                                                         | Required input        |
-| ------------------ | -------------------------------------------------------------------------------------------------- | --------------------- |
-| **Workflow**       | The whole harness: ordered blocks + shared context                                                 | name                  |
-| **Step**           | One unit of agent work                                                                             | one instruction text  |
-| **Step kind**      | Preset role: 計画 (plan) / 調査 (research) / 実行 (generate) / レビュー (review) / チェック (gate) | — (defaults provided) |
-| **Loop block**     | A group of steps repeated until its exit condition holds, up to a max count                        | — (defaults provided) |
-| **Shared context** | One free-text field injected into every step (project facts, conventions, constraints)             | — (optional)          |
+| 単位      | 所有する情報                                                                                                                |
+| --------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Workflow  | 名前、適用する場面を伝える説明、共通の制約、順序付きのブロック                                                              |
+| StepBlock | 単独の Step                                                                                                                 |
+| Step      | 計画・調査・実行・レビュー・チェックの種別、名前、指示、期待する出力、確認項目。チェックには任意の `verifyCommand?: string` |
+| LoopBlock | 名前、順序付きの Step、最初の試行を含む `maxIterations`、自然文の `exitCondition`                                           |
 
-Compared to v1, the following were deliberately **removed**: free-form canvas
-with x/y positions, Prompt Brief (7 fields), Step Contract (6 fields),
-Handoff Contract per edge, Context Pack (7 fields). Their jobs are covered by:
+各ステップの必須入力は指示。名前や出力には既定値を用意する。空の設計や下書きも JSON で保存できる。ZIP 作成には名前、工程、指示、重複しない ID と有効なループが必要。旧版で試行上限が 10 を超える場合は、設計を確認して 1〜10 回に直す。
 
-- ordering → the vertical pipeline (blocks are an ordered list)
-- prompt briefs / contracts → step kind presets + one instruction + optional
-  expected output / checklist
-- handoffs → automatic: every step receives the outputs of all previous steps
-- context pack → the single shared-context field
+バージョン付きのデータは、未対応のバージョンや工程種別、壊れたブロック、型の異なる確認項目・検証コマンドがあれば取り込みを中止する。旧来のバージョンなしの単体オブジェクトは、従来どおり読めない工程を省略し、未知の種類を「実行」として復旧する場合がある。元ファイルと工程・チェックの内容を照合してから使う。
 
-## Execution semantics
+## 共通の意味
 
-These semantics are implemented identically by both runnable exports:
+1. 設計順に進み、必要な成果と制約を次へ渡す。
+2. チェックは最新の証拠に基づき合否と理由を示す。終了条件もあれば各チェックに含める。ループ外で不合格ならその場で終了する。
+3. ループ内にチェックがあれば最終工程もチェックにする。最初の不合格でその試行の残りを打ち切る。合格には同じ試行ですべてのチェックを通す必要がある。チェックがない場合は明示した終了条件を各試行の最後に判定する。
+4. 上限に達したら未解決で停止する。再試行は同じ作業場所を使う。前回のファイル変更は残る。
+5. Skill と Claude Code Pack はこの制御を自然文で指示する。厳密な実行順、停止、イベント照合、比較用記録は Codex Runner が担う。
 
-1. Blocks run top to bottom. Each step's output is saved as an artifact and
-   injected into later steps' prompts.
-2. A **gate** step returns a structured verdict (pass, reasons, fix
-   instructions).
-3. A **loop block** runs its steps in order, then checks: the verdict of a gate
-   step inside the loop, or — if there is none — an LLM judge evaluating the
-   loop's exit condition. On FAIL the loop retries with the fix instructions
-   prepended; after max attempts it records UNRESOLVED and the workflow
-   continues.
-4. A gate that fails **outside** a loop stops the run.
+## Runner
 
-## Ownership
+`src/export/runner/*.mjs` は Vite の raw import で ZIP に格納する。Studio 自体に SDK や認証情報は不要。各工程と暗黙の判定は独立したスレッドを使い、1 ターンごとに 30 分の中断シグナルを設定する。書き出し画面では、単独の工程を各 1 ターン、ループを（工程数＋暗黙判定の数）× 試行上限として合計する。ターン内のツール呼び出し数や費用を制限する機能はない。
 
-- Step → owns kind, name, instruction, expected output, checklist
-- Loop block → owns its steps, max attempts, exit condition
-- Workflow → owns block order, name, description, shared context
+通常の出力は Markdown として、チェックと暗黙判定は構造化応答を確認した上で読みやすい判定書として保存する。ターンの完了イベントと空でない最終応答が必要。引き継ぐ本文は直近から合計 12,000 UTF-16 コード単位まで。再試行ではそのループの前回の出力を外し、失敗の指摘を別に最大 2,000 単位渡す。これらはタスクや共有欄を含む全体のトークン上限ではない。
 
-## Export formats
+| 実行結果   | 意味                                   | 終了コード |
+| ---------- | -------------------------------------- | ---------- |
+| COMPLETED  | 全工程を完了。チェックがない設計も含む | 0          |
+| FAILED     | ループ外のチェックが不合格             | 1          |
+| UNRESOLVED | ループ内で上限までに合格できなかった   | 1          |
+| ERROR      | ターンの中断、応答の形式不正など       | 1          |
 
-- **Codex Runner** — `manifest.json` (plan) + `prompts/*.md` + `run.mjs`
-  (engine on `@openai/codex-sdk`) + `AGENTS.md` + `workflow.json`
-- **Claude Code Pack** — `CLAUDE.md` + `.claude/commands/harness-step-*.md` +
-  `/harness-run` orchestrator + `workflow.json`
-- **workflow.json** — `{ formatVersion: 2, generator, workflow }`,
-  re-importable into the studio
+起動前の引数・計画エラー、プロセスの強制終了、ディスク障害等では記録が残らない場合がある。
+
+### 結果の読み戻し
+
+`runs/<実行ID>/run-summary.md` は人向け、`run-report.json` は Studio 用の別形式。後者の `formatVersion` は 1、`generator` は `harness-studio-runner`。各ターンはブロック番号、ブロック内の工程番号（暗黙判定は 0）、種類、試行番号、状態、コマンド照合結果、省略の有無、所要時間、入出力トークン数を持つ。欠測したトークンは 0 として扱わない。
+
+判定が得られた場合は、モデルの合否 `modelPass`、コマンド照合結果 `evidence`、最終的な状態 `status` を分ける。たとえばモデルが合格と答えても、指定した検証の記録がなければ `true`、`missing`、`FAIL` となる。実行エラーでは `error` に判定形式の不備、応答未完了、時間切れ、SDK、成果物保存のいずれかを記録する。課題本文、モデルの出力や生のエラー文はこの JSON に含めない。
+
+`packDigest` は manifest.json、run.mjs、実行順のプロンプト本文を並べた JSON 配列の UTF-8 に対する SHA-256。再生成した値が一致するときだけ現在の工程名を表示する。ローカルで指示や実行計画を変更すると値が変わる。課題本文、実際のモデルや対象コード、依存関係、環境は識別しない。署名や改ざん検出を目的とした仕組みでもない。
