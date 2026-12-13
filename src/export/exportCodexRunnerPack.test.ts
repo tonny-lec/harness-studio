@@ -111,8 +111,9 @@ describe("buildCodexRunnerPack", () => {
     const engine = getFile(bundle, "run.mjs");
     expect(engine).toContain("@openai/codex-sdk");
     expect(engine).toContain("manifest.json");
-    expect(engine).toContain('replace("{{TASK}}"');
-    expect(engine).toContain('replace("{{UPSTREAM}}"');
+    // The subprocess test checks literal task substitution and actual handoffs.
+    expect(engine).toContain("{{TASK}}");
+    expect(engine).toContain("{{UPSTREAM}}");
   });
 
   it("embeds a workflow.json that re-imports losslessly", () => {

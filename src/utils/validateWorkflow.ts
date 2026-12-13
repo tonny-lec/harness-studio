@@ -1,71 +1,55 @@
 import type { ValidationIssue, Workflow } from "../types/workflow";
 
-/**
- * Lightweight inline validation. Errors block a meaningful run; warnings are
- * quality hints. Issues reference the block id (loop steps point at their
- * step id) so the UI can badge the right card.
- */
+export const MAX_ATTEMPTS = 10;
+
 export function validateWorkflow(workflow: Workflow): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
-  const push = (severity: "error" | "warning", message: string, targetId?: string) =>
-    issues.push({ id: `issue-${issues.length}`, severity, message, targetId });
+  const error = (message: string, targetId?: string) =>
+    issues.push({ id: `issue-${issues.length}`, severity: "error", message, targetId });
 
-  if (workflow.blocks.length === 0) {
-    push("error", "ステップがありません。最低 1 つのステップを追加してください。");
+  if (!workflow.name.trim()) error("ワークフローに名前を付けてください。");
+  if (!workflow.blocks.length) error("ステップを追加してください。");
+  const ids = new Set<string>();
+  const checkId = (id: string) => {
+    if (!id.trim() || ids.has(id))
+      error("ID が空か重複しています。元の JSON を確認してください。", id);
+    ids.add(id);
+  };
+
+  for (const block of workflow.blocks) {
+    checkId(block.id);
+    if (block.type === "loop") {
+      if (!block.steps.length) error(`「${block.name}」にステップを追加してください。`, block.id);
+      else if (block.steps.some((step) => step.kind === "gate")) {
+        if (block.steps[block.steps.length - 1].kind !== "gate")
+          error(
+            `「${block.name}」の最後にチェックを置き、最終成果物を確認してください。`,
+            block.id,
+          );
+      } else if (!block.exitCondition.trim()) {
+        error(`「${block.name}」にチェックか終了条件を設定してください。`, block.id);
+      }
+      if (
+        !Number.isInteger(block.maxIterations) ||
+        block.maxIterations < 1 ||
+        block.maxIterations > MAX_ATTEMPTS
+      )
+        error(`「${block.name}」の試行回数は 1〜${MAX_ATTEMPTS} の整数にしてください。`, block.id);
+    }
+    for (const step of block.type === "step" ? [block.step] : block.steps) {
+      checkId(step.id);
+      if (!step.instruction.trim()) error(`「${step.name}」に指示を書いてください。`, step.id);
+      const command = step.verifyCommand?.trim();
+      if (
+        step.kind === "gate" &&
+        command &&
+        (command.length > 300 || !/^[a-zA-Z0-9_./-][a-zA-Z0-9_./:@=, +%-]*$/.test(command))
+      )
+        error(
+          `「${step.name}」の検証には、引用符や連結記号を使わない単一のコマンドを指定してください（半角300文字以内）。`,
+          step.id,
+        );
+    }
   }
-
-  const allSteps = workflow.blocks.flatMap((block) =>
-    block.type === "step" ? [block.step] : block.steps,
-  );
-
-  allSteps.forEach((step) => {
-    if (!step.instruction.trim()) {
-      push(
-        "warning",
-        `「${step.name}」の指示が空です。何をするステップか書いてください。`,
-        step.id,
-      );
-    }
-  });
-
-  workflow.blocks.forEach((block) => {
-    if (block.type !== "loop") {
-      return;
-    }
-    if (block.steps.length === 0) {
-      push("error", `ループ「${block.name}」が空です。ステップを追加してください。`, block.id);
-    }
-    const hasGate = block.steps.some((step) => step.kind === "gate");
-    if (!hasGate && !block.exitCondition.trim()) {
-      push(
-        "warning",
-        `ループ「${block.name}」に「チェック」ステップも終了条件もありません。終わりどころが判定できないため、どちらかを設定してください。`,
-        block.id,
-      );
-    }
-    // Number.isInteger also rejects NaN / Infinity (e.g. hand-edited persisted state),
-    // which a plain `< 1` comparison would silently let through.
-    if (!Number.isInteger(block.maxIterations) || block.maxIterations < 1) {
-      push(
-        "error",
-        `ループ「${block.name}」の最大繰り返し回数は 1 以上の整数にしてください。`,
-        block.id,
-      );
-    }
-  });
-
-  const gateOutsideLoop = workflow.blocks.filter(
-    (block) => block.type === "step" && block.step.kind === "gate",
-  );
-  gateOutsideLoop.forEach((block) => {
-    if (block.type === "step") {
-      push(
-        "warning",
-        `「${block.step.name}」はループの外にあるチェックです。不合格になるとワークフローはそこで停止します(やり直しが必要ならループに入れてください)。`,
-        block.step.id,
-      );
-    }
-  });
-
   return issues;
 }

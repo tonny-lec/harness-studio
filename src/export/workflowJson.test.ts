@@ -86,3 +86,37 @@ describe("parseWorkflowJson", () => {
     ]);
   });
 });
+
+it("preserves optional observed gate checks across v2 exports", () => {
+  const workflow = buildSampleWorkflow();
+  const loop = workflow.blocks[1];
+  if (loop.type !== "loop") throw Error("Expected fixture loop");
+  loop.steps[1].verifyCommand = "npm test";
+  expect(parseWorkflowJson(JSON.stringify(buildWorkflowJson(workflow)))).toEqual(workflow);
+});
+
+describe("v2 execution integrity", () => {
+  it("does not silently drop, reinterpret or weaken a malformed check in a saved design", () => {
+    const original = buildWorkflowJson(buildSampleWorkflow());
+    const block = original.workflow.blocks[1];
+    if (block.type !== "loop") throw Error("fixture");
+    for (const corrupt of [
+      { kind: "gaet" },
+      { verifyCommand: ["npm test"] },
+      { id: null },
+      { checklist: [false] },
+    ]) {
+      const loop = { ...block, steps: [block.steps[0], { ...block.steps[1], ...corrupt }] };
+      const raw = JSON.stringify({
+        ...original,
+        workflow: { ...original.workflow, blocks: [loop] },
+      });
+      expect(parseWorkflowJson(raw)).toBeNull();
+    }
+  });
+  it("rejects unrecognized versioned formats even when workflow-like fields are present", () => {
+    expect(
+      parseWorkflowJson(JSON.stringify({ ...buildSampleWorkflow(), formatVersion: 3 })),
+    ).toBeNull();
+  });
+});
