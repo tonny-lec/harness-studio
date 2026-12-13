@@ -96,3 +96,21 @@ describe("buildClaudeCodePack", () => {
     expect(parseWorkflowJson(getFile(bundle, "workflow.json"))).toEqual(workflow);
   });
 });
+
+it("carries both the check and exit condition, with a terminal unresolved outcome", () => {
+  const workflow = buildSampleWorkflow();
+  const loop = workflow.blocks[1];
+  if (loop.type !== "loop") throw Error("Expected fixture loop");
+  loop.steps[1].verifyCommand = "npm test";
+  workflow.name = 'A "quoted" name\nnext';
+  const bundle = buildClaudeCodePack(workflow);
+  const gate = getFile(bundle, ".claude/commands/harness-step-03-verify-change.md");
+  expect(gate).toContain(loop.exitCondition);
+  expect(gate).toContain("npm test");
+  expect(JSON.parse(gate.split("\n")[1].slice("description: ".length))).toContain(
+    'A "quoted" name',
+  );
+  const run = getFile(bundle, ".claude/commands/harness-run.md");
+  expect(run).toContain("UNRESOLVED");
+  expect(run).not.toContain("continue with the remaining steps");
+});

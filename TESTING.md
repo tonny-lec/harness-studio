@@ -1,60 +1,33 @@
-# テスト戦略
+# 検証手順
 
-Harness Studio のテストは **Vitest** で書かれています。狙いは網羅率ではなく、
-「壊れたら製品として困る純粋ロジック」を最小の本数で固定することです。
+リポジトリのルートでロック済み依存を `npm ci` で用意します。認証情報や実モデルは不要です。
 
-## 実行方法
-
-```bash
-npm test            # 全テストを 1 回実行(CI 向け)
-npm run test:watch  # 変更を監視しながら実行(開発向け)
+```sh
+npm test -- src/export/runner.test.ts
+npm run build && npm test && npm run format:check
+git diff --check
 ```
 
-`npm run build` は `tsc -b` を含むため、テストコード自体も型チェックされます。
+ビルドには TypeScript の型検査を含みます。生成用の .mjs は Vite が文字列として読み込むため、型検査とは別に構文と実行の両方をテストします。
 
-## 何をテストするか(優先順位)
+## 契約ごとの確認
 
-| 優先度 | 対象                                                            | テストファイル                                              | 理由                                                                                                                                                                    |
-| ------ | --------------------------------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1      | エクスポーター(Codex Runner / Claude Code Pack / workflow.json) | `src/export/*.test.ts`                                      | 書き出した ZIP・JSON は**ユーザーの手元で動く成果物 = プロダクトの契約**。ファイル構成、manifest の形、プレースホルダーの置換、再インポートのラウンドトリップを固定する |
-| 2      | データモデルの検証                                              | `src/utils/validateWorkflow.test.ts`                        | エラー(実行不能)と警告(品質ヒント)の区別、ループの出口条件、`maxIterations` の整数チェックなどの不変条件                                                                |
-| 3      | Zustand ストアのアクション                                      | `src/store/workflowStore.test.ts`                           | 追加・複製・移動・削除・更新がワークフロー配列を正しく(かつイミュータブルに)書き換えること                                                                              |
-| 4      | プロンプト生成・実行計画                                        | `src/export/stepPrompt.test.ts` / `src/export/plan.test.ts` | 全エクスポート先が共有する土台。`{{TASK}}` / `{{UPSTREAM}}` が各プロンプトに 1 回ずつ存在することは improve.mjs(自己改善ループ)の前提条件でもある                       |
+| 対象                                                                                                                  | 観測するもの                                                                                                                                                                                                              |
+| --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [生成されたランナー](src/export/runner.test.ts)                                                                       | 実際のパックを一時ディレクトリへ書き出し、SDK 境界だけを模擬して Node.js の別プロセスで実行。ターン数、終了コード、完了イベント、コマンド照合、再試行、試行別の成果物、失敗時の停止、記録の再読込、改善ツールの動作を確認 |
+| [Codex Runner](src/export/exportCodexRunnerPack.test.ts)                                                              | ファイル一覧、マニフェスト、プロンプト、両スクリプトの node --check                                                                                                                                                       |
+| [Agent Skill](src/export/exportAgentSkill.test.ts)                                                                    | 名前の制約、説明の引用、参照の解決、条件と確認項目の引き継ぎ                                                                                                                                                              |
+| [ZIP の往復](src/export/zipBundle.test.ts)                                                                            | 全テンプレートと 3 種類のパックの組み合わせで圧縮・展開し、CRC、ファイル数、内容、設計の再読込を確認                                                                                                                      |
+| [Claude Code Pack](src/export/exportClaudeCodePack.test.ts)                                                           | コマンド名、引数、成果物、ループの終了、判定形式                                                                                                                                                                          |
+| [設計 JSON](src/export/workflowJson.test.ts)、[検証](src/utils/validateWorkflow.test.ts)                              | v2 の往復、任意のコマンド、空欄、重複 ID、試行上限、出口のないループ                                                                                                                                                      |
+| [実行計画](src/export/plan.test.ts)、[指示](src/export/stepPrompt.test.ts)、[ストア](src/store/workflowStore.test.ts) | 工程順、既定値、項目の編集と複製の独立性                                                                                                                                                                                  |
 
-**テストしないもの**: React コンポーネントの描画・操作。UI は薄く保ち、ロジックは
-`src/utils` / `src/export` / `src/store` に寄せる方針のため、現時点では費用対効果が
-低いと判断しています(導入する場合は Testing Library + jsdom を追加)。
+テストは Vitest の Node 環境で動きます。ストア用の localStorage は [setup.ts](src/test/setup.ts) で代替します。失敗例と、同じ境界を通過できる正常例を残してください。UI、実 SDK のバージョン差、モデルが指示に従うか、実際の課金や実行時間は自動テストの対象外です。
 
-## 契約テストの考え方
+## 画面と ZIP の確認
 
-エクスポーターのテストは「実装の写し」ではなく**外から見える約束**を検証します。
-
-- バンドルに含まれるファイルパスの完全な一覧(増減したら気づく)
-- `manifest.json` / `package.json` が valid JSON で、実行計画を正しく写像していること
-- ゲートステップだけに verdict(PASS/FAIL)指示が付くこと
-- Codex Runner のプロンプトはプレースホルダーを**保持**し(実行時置換)、
-  Claude Code Pack は `$ARGUMENTS` と成果物ファイル参照に**置換済み**であること
-- 同梱される `workflow.json` が `parseWorkflowJson` で無損失に再インポートできること
-- 生成される `run.mjs` / `improve.mjs` が `node --check` で構文エラーなく解析できること
-
-## テスト基盤の構成
-
-| ファイル               | 役割                                                                                                                                      |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `vitest.config.ts`     | Vitest 設定。純粋ロジックのみ対象のため `environment: "node"`(DOM 不要で高速)                                                             |
-| `src/test/setup.ts`    | zustand/persist が参照する `localStorage` のインメモリスタブ                                                                              |
-| `src/test/fixtures.ts` | 決定的な ID を使うテスト用ビルダー(`makeStep` / `makeLoopBlock` / `buildSampleWorkflow` など)と、バンドルからファイルを取り出す `getFile` |
-
-## テストを書くときの指針
-
-1. **ランダム性を持ち込まない** — アプリ本体は `createId()`(UUID)を使うが、テストは
-   `src/test/fixtures.ts` の明示的な ID を使う。アサーションが ID をそのまま参照できる。
-2. **ストアのテストは `beforeEach` でリセット** — ストアはモジュールレベルの
-   シングルトンなので、`useWorkflowStore.setState({ workflows: [], selectedWorkflowId: null })`
-   で毎回まっさらにする。
-3. **生成物は文字列の断片ではなく構造で検証** — JSON は `JSON.parse` してから
-   `toEqual` / `toMatchObject` で比較する。プロンプトは「読み手(LLM)への指示として
-   意味のある行」を `toContain` で確認する。
-4. **バグ修正にはテストを添える** — 例: `maxIterations` に NaN が入ると
-   `Math.max(1, NaN)` が NaN になりループが一度も回らない、という修正は
-   `exportCodexRunnerPack.test.ts` の clamp テストで再発を防いでいる。
+1. `npm run dev` で「バグを直す」を作り、チェックに `npm test && echo done` を入力。書き出しで ZIP が無効、JSON は有効であることを確認。エラーから同じ工程に戻り、`npm test` に変更。
+2. Skill の ZIP を展開して、SKILL.md 内のリンクと照合。Codex Runner の ZIP の manifest.json とチェック用の指示に `npm test` が入ることを確認。幅 390px でも設定欄とファイル一覧にアクセスできることを確認。
+3. 同じパックの成功と失敗の run-report.json を「実行結果」に並べる。不合格と再試行の件数を照合し、工程名を押すと編集できることを確認。
+4. 指示を変更後に同じ記録を開く。工程番号のみになり、古い結果から別の工程を編集できないことを確認。一覧に戻って開き直すと設計だけが残る。
+5. 実モデル評価は[調査メモの比較手順](docs/RESEARCH.md)に従い、テスト用のコピーと予算を別途用意する。SDK の模擬結果を品質評価に使わない。

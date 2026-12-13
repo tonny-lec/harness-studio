@@ -1,12 +1,16 @@
 import JSZip from "jszip";
 import type { ExportBundle } from "./bundleTypes";
 
-export async function downloadBundleZip(bundle: ExportBundle): Promise<void> {
+export function buildBundleZip(bundle: ExportBundle): JSZip {
   const zip = new JSZip();
   bundle.files.forEach((file) => {
     zip.file(file.path, file.content);
   });
-  const blob = await zip.generateAsync({ type: "blob" });
+  return zip;
+}
+
+export async function downloadBundleZip(bundle: ExportBundle): Promise<void> {
+  const blob = await buildBundleZip(bundle).generateAsync({ type: "blob" });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;

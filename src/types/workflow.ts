@@ -19,6 +19,8 @@ export type Step = {
   expectedOutput: string;
   /** Optional: success criteria, one item per line in the editor. */
   checklist: string[];
+  /** Optional observed command required on a gate, never executed by the host. */
+  verifyCommand?: string;
 };
 
 export type StepBlock = {

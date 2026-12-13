@@ -73,7 +73,7 @@ export const stepKindPresets: Record<StepKind, StepKindPreset> = {
     instructionPlaceholder:
       "例: 成果物が完了条件をすべて満たしているか判定してください。満たしていなければ、何を直すべきか具体的に指示してください。",
     roleInstruction:
-      "Decide whether the workflow may continue. Evaluate the criteria strictly, then give an explicit PASS or FAIL verdict with reasons and, on FAIL, concrete fix instructions for the next attempt.",
+      "Decide whether the workflow may continue. Check the actual result against each criterion without editing it. Cite observed evidence in at least one reason. Return FAIL for missing or contradictory evidence and give concrete fix instructions.",
     defaultExpectedOutput: "A PASS/FAIL verdict with reasons and fix instructions when failing.",
   },
 };

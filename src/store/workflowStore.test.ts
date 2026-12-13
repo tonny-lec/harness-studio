@@ -24,7 +24,7 @@ const getLoop = (workflowId: string, blockId: string): LoopBlock => {
 
 describe("workflowStore", () => {
   beforeEach(() => {
-    // The store is a module-level singleton seeded with a template; reset it
+    // The store is a module-level singleton; reset it
     // to a known-empty state so each test owns its data.
     useWorkflowStore.setState({ workflows: [], selectedWorkflowId: null });
   });

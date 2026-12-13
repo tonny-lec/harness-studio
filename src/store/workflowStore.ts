@@ -95,7 +95,7 @@ export const useWorkflowStore = create<WorkflowStore>()(
       };
 
       return {
-        workflows: workflowTemplates.slice(0, 1).map((template) => template.build()),
+        workflows: [],
         selectedWorkflowId: null,
 
         selectWorkflow: (workflowId) => set({ selectedWorkflowId: workflowId }),

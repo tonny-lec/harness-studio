@@ -1,83 +1,44 @@
 # Harness Studio
 
-Harness Studio is a web app for building **agentic workflows / harnesses without
-the intimidation factor**: assemble a workflow on screen, then download it in a
-form you can actually run.
+コーディングエージェントに繰り返し任せたい仕事を設計し、手元の環境に持ち出すための Web アプリです。各工程の必須入力は指示ひとつ。必要なときだけチェックや再試行を加え、実行結果から手順を見直せます。
 
-- **Build**: a vertical pipeline editor. Each step needs only one thing — an
-  instruction. Step kinds (計画 / 調査 / 実行 / レビュー / チェック) come with
-  sensible defaults, and loop blocks repeat steps until a check passes.
-- **Download**:
-  - **Codex Runner (ZIP)** — a standalone Node.js runner built on the
-    [OpenAI Codex SDK](https://developers.openai.com/codex/sdk). Each step runs
-    as a Codex agent thread that can read/edit files and run commands in a
-    target directory. Gates return structured PASS/FAIL verdicts; loops retry
-    with feedback. `npm install && node run.mjs --dir <repo> "<task>"`.
-  - **Claude Code Pack (ZIP)** — CLAUDE.md + per-step slash commands +
-    `/harness-run` orchestrator for running the workflow inside Claude Code.
-  - **workflow.json** — the machine-readable design, re-importable into the
-    studio.
+## 起動
 
-## Stack
-
-- React + TypeScript + Vite
-- Zustand (localStorage persistence)
-- JSZip (ZIP export)
-
-## Local Development
-
-```bash
-npm install
+```sh
+npm ci
 npm run dev
 ```
 
-## Commands
+表示されたローカル URL を開きます。React、TypeScript、Vite、Zustand、JSZip を使っています。設計はブラウザの localStorage に保存されます。サーバーへの同期、ブラウザ内でのエージェント実行はありません。大切な設計は JSON に書き出してください。
 
-```bash
-npm run dev
-npm run build         # type-checks (tsc -b) and bundles
-npm test              # vitest, single run
-npm run test:watch    # vitest in watch mode
-npm run format
-npm run format:check
-```
+## 最初の 1 回
 
-## Verification
+1. **設計** で「バグを直す」を開きます。再現条件や対象固有の制約を加え、チェックには実際の確認方法を書きます。単発の調査やレビューには 1 工程でも十分です。
+2. **書き出し** で生成内容を確認します。いつものエージェントで試すなら Agent Skill、合否と再試行を制御するなら Codex Runner を選びます。
+3. **実行結果** で Runner の `runs/<実行ID>/run-report.json` を開きます。該当工程を修正し、同じ初期条件から試した結果を並べられます。記録は一覧に戻ると破棄されます。
 
-Before committing, make sure all three pass:
+| 出力             | 使いどころ                                                                                                                                                                                                                                                                                          | 検証の境界                                                        |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Agent Skill      | ZIP 内の Skill フォルダを [Codex](https://developers.openai.com/codex/skills/) の `.agents/skills/`、[Claude Code](https://code.claude.com/docs/en/skills) の `.claude/skills/`、[Copilot](https://docs.github.com/en/copilot/concepts/customizations/agent-skills) の `.github/skills/` などへ配置 | SKILL.md と工程別の参照資料。停止や確認はエージェントへの指示     |
+| Codex Runner     | ZIP を対象の外に展開し、認証後に `npm install`、`node run.mjs --dir /path/to/repo "タスク"`                                                                                                                                                                                                         | SDK のイベント、構造化判定、停止、試行ごとのファイルと比較用 JSON |
+| Claude Code Pack | 既存の `/harness-run` と工程別コマンドを使う                                                                                                                                                                                                                                                        | 従来のコマンド集。制御は Claude への指示                          |
+| workflow.json    | 保存、共有、再編集                                                                                                                                                                                                                                                                                  | v2 互換。未完成でも保存可能                                       |
 
-```bash
+パックの適用前に、生成ファイルと既存の設定を確認してください。Runner は対象のファイルを変更でき、利用料金が発生し得ます。実行完了だけで正しさやマージ可否は判断できません。
+
+**旧版からの変更**　今回の Runner はループの上限で止まり、未解決・不合格・実行エラーでは終了コード 1 を返します。旧 ZIP は自動更新されません。既存の v2 設計は再読み込みでき、未入力や終了条件のないループを直してから実行用 ZIP を生成できます。
+
+## 設計と検証
+
+- [調査・設計判断・次に試す実験](docs/RESEARCH.md)
+- [データ形式と実行の契約](docs/PRODUCT_MODEL.md)
+- [どこまで手順を決めるか](docs/AGENTIC_WORKFLOW_BASICS.md)
+- [書き出しと検証コマンドの使い方](docs/HARNESS_DESIGN_GUIDE.md)
+- [比較して改善する](docs/SELF_IMPROVEMENT_LOOP_GUIDE.md)
+- [テスト戦略と手動確認](TESTING.md)
+
+```sh
 npm run build && npm test && npm run format:check
 ```
 
-Tests cover the pure logic (data model validation, the Zustand store, and the
-three exporters — the product's contract). See [TESTING.md](TESTING.md) for the
-strategy (Japanese).
-
-## Documentation
-
-- [docs/PRODUCT_MODEL.md](docs/PRODUCT_MODEL.md) — the v2 data model
-  (Workflow / Step / Loop) and design rationale
-- [docs/AGENTIC_WORKFLOW_BASICS.md](docs/AGENTIC_WORKFLOW_BASICS.md) —
-  fundamentals: agents vs workflows, core patterns, failure modes (Japanese)
-- [docs/HARNESS_DESIGN_GUIDE.md](docs/HARNESS_DESIGN_GUIDE.md) — what a
-  harness is and how the exports map the design onto real runtimes (Japanese)
-- [docs/SELF_IMPROVEMENT_LOOP_GUIDE.md](docs/SELF_IMPROVEMENT_LOOP_GUIDE.md) —
-  letting the AI improve its own workflow via the bundled `improve.mjs`
-  (Japanese)
-- [TESTING.md](TESTING.md) — test strategy: what is covered, why the exporters
-  are treated as the product's contract, and how to run the suite (Japanese)
-
-## Current Scope
-
-- Frontend-only Vite app, localStorage persistence
-- Template gallery + blank workflows + workflow.json import
-- Vertical pipeline editor with step cards and loop blocks
-- Inline validation (empty instructions, loops without exits, gates outside loops)
-- Runnable exports: Codex Runner, Claude Code Pack, workflow.json
-
-## Not Implemented Yet
-
-- Backend APIs / authentication / database persistence
-- Running workflows from inside the browser
-- Branching (conditional paths other than loop exits)
+開発時は `npm run test:watch` で変更を監視し、`npm run format` で整形できます。

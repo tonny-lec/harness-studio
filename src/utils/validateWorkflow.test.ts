@@ -19,12 +19,12 @@ describe("validateWorkflow", () => {
     expect(issues[0].severity).toBe("error");
   });
 
-  it("warns about a blank instruction and points at the step", () => {
+  it("blocks a blank instruction and points at the step", () => {
     const workflow = makeWorkflow({
       blocks: [makeStepBlock({ id: "s-blank", instruction: "   " })],
     });
     expect(validateWorkflow(workflow)).toEqual([
-      expect.objectContaining({ severity: "warning", targetId: "s-blank" }),
+      expect.objectContaining({ severity: "error", targetId: "s-blank" }),
     ]);
   });
 
@@ -45,7 +45,7 @@ describe("validateWorkflow", () => {
     }
   });
 
-  it("warns when a loop has neither a gate step nor an exit condition", () => {
+  it("blocks when a loop has neither a gate step nor an exit condition", () => {
     const noExit = makeWorkflow({
       blocks: [
         makeLoopBlock({
@@ -56,7 +56,7 @@ describe("validateWorkflow", () => {
       ],
     });
     expect(validateWorkflow(noExit)).toEqual([
-      expect.objectContaining({ severity: "warning", targetId: "loop-open" }),
+      expect.objectContaining({ severity: "error", targetId: "loop-open" }),
     ]);
   });
 
@@ -75,13 +75,45 @@ describe("validateWorkflow", () => {
     expect(validateWorkflow(conditionOnly)).toEqual([]);
   });
 
-  it("warns about a gate outside a loop but not inside one", () => {
+  it("accepts gates both inside and outside a loop", () => {
     const outside = makeWorkflow({ blocks: [makeStepBlock({ id: "s-gate", kind: "gate" })] });
-    expect(validateWorkflow(outside)).toEqual([
-      expect.objectContaining({ severity: "warning", targetId: "s-gate" }),
-    ]);
-
+    expect(validateWorkflow(outside)).toEqual([]);
     const inside = makeWorkflow({ blocks: [makeLoopBlock()] });
     expect(validateWorkflow(inside)).toEqual([]);
+  });
+});
+
+describe("runnable design checks", () => {
+  it("blocks missing instructions, excessive attempts, gates before unverified work and duplicate identifiers", () => {
+    const flow = makeWorkflow({
+      blocks: [
+        makeStepBlock({ id: "duplicate", instruction: " " }),
+        makeLoopBlock({
+          maxIterations: 11,
+          steps: [makeStep({ kind: "gate" }), makeStep({ id: "duplicate" })],
+        }),
+      ],
+    });
+    const errors = validateWorkflow(flow).filter((issue) => issue.severity === "error");
+    expect(errors.map((issue) => issue.targetId).sort()).toEqual([
+      "duplicate",
+      "duplicate",
+      "loop-1",
+      "loop-1",
+    ]);
+  });
+
+  it("rejects compound verification commands, accepts a single plain command and allows a standalone check", () => {
+    const gate = (verifyCommand: string) =>
+      makeWorkflow({ blocks: [makeStepBlock({ kind: "gate", verifyCommand })] });
+    expect(validateWorkflow(gate("npm test -- --run"))).toEqual([]);
+    for (const command of [
+      "npm test && true",
+      "echo $HOME",
+      "npm test\nother",
+      "  ".repeat(2) + "a".repeat(301),
+    ]) {
+      expect(validateWorkflow(gate(command)).some((i) => i.severity === "error")).toBe(true);
+    }
   });
 });

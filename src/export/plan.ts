@@ -6,6 +6,7 @@ export type PlannedStep = {
   number: number;
   /** Filesystem-safe identifier, e.g. "03-implement". */
   slug: string;
+  exitCondition?: string;
 };
 
 export type PlannedUnit =
@@ -33,12 +34,13 @@ export function planWorkflow(workflow: Workflow): WorkflowPlan {
   const steps: PlannedStep[] = [];
   let counter = 0;
 
-  const planStep = (step: Step): PlannedStep => {
+  const planStep = (step: Step, exitCondition?: string): PlannedStep => {
     counter += 1;
     const numbered = String(counter).padStart(2, "0");
     // Japanese-only names have no ASCII slug; fall back to the step kind.
     const planned: PlannedStep = {
       step,
+      ...(step.kind === "gate" && exitCondition?.trim() && { exitCondition: exitCondition.trim() }),
       number: counter,
       slug: `${numbered}-${fileSlug(step.name, step.kind)}`,
     };
@@ -49,7 +51,11 @@ export function planWorkflow(workflow: Workflow): WorkflowPlan {
   const units: PlannedUnit[] = workflow.blocks.map((block) =>
     block.type === "step"
       ? { kind: "step", planned: planStep(block.step) }
-      : { kind: "loop", block, planned: block.steps.map(planStep) },
+      : {
+          kind: "loop",
+          block,
+          planned: block.steps.map((step) => planStep(step, block.exitCondition)),
+        },
   );
 
   return { units, steps };
