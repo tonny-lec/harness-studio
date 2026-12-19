@@ -5,6 +5,7 @@ import { BudgetBlockBar } from "./components/BudgetBlockBar.js";
 import { DiagnosticsList, type SeverityFilter } from "./components/DiagnosticsList.js";
 import { HeaderBar, type WorkspaceTab } from "./components/HeaderBar.js";
 import { PlannedPhaseView } from "./components/PlannedPhaseView.js";
+import { SimulateView } from "./components/SimulateView.js";
 import { SourceTreePane } from "./components/SourceTreePane.js";
 import { VisualInspectorPane } from "./components/VisualInspectorPane.js";
 import { DEMO_CONTENT, DEMO_SNAPSHOT } from "./demoSnapshot.js";
@@ -190,6 +191,12 @@ export function App() {
             onRequestRawContent={(id) => void handleRequestRawContent(id)}
           />
         </div>
+      ) : activeTab === "simulate" ? (
+        <SimulateView
+          snapshot={snapshot}
+          isDemoMode={isDemoMode}
+          onRescan={() => void loadLiveSnapshot(selectedCwd, includeGlobal, true)}
+        />
       ) : (
         <PlannedPhaseView phase={activeTab} />
       )}

@@ -10,19 +10,60 @@ import { createHarnessServer, type HarnessServerInstance } from "./createServer.
 const tempDirs: string[] = [];
 const servers: HarnessServerInstance[] = [];
 
-async function setupFixture() {
+async function setupFixture(opts?: { withCliSettings?: boolean }) {
   const repo = await fs.mkdtemp(path.join(os.tmpdir(), "hs-srv-repo-"));
   const staticDir = await fs.mkdtemp(path.join(os.tmpdir(), "hs-srv-dist-"));
-  tempDirs.push(repo, staticDir);
+  const cliDir = await fs.mkdtemp(path.join(os.tmpdir(), "hs-srv-cli-"));
+  tempDirs.push(repo, staticDir, cliDir);
 
   await fs.writeFile(path.join(repo, "AGENTS.md"), "# Test Rules\nHello.\n", "utf8");
+  await fs.mkdir(path.join(repo, ".agents"), { recursive: true });
+  await fs.writeFile(
+    path.join(repo, ".agents", "hooks.json"),
+    JSON.stringify({
+      "safety-gate": {
+        PreToolUse: [
+          {
+            matcher: "run_command",
+            hooks: [{ type: "command", command: "echo SHOULD_NOT_APPEAR", timeout: 10 }],
+          },
+        ],
+      },
+    }),
+    "utf8",
+  );
+  await fs.writeFile(
+    path.join(repo, ".agents", "mcp_config.json"),
+    JSON.stringify({
+      mcpServers: {
+        "docs-mcp": { url: "https://mcp.example.com/mcp" },
+      },
+    }),
+    "utf8",
+  );
   await fs.writeFile(path.join(staticDir, "index.html"), "<!doctype html><h1>ok</h1>", "utf8");
+
+  let cliSettingsPath: string | null = null;
+  if (opts?.withCliSettings) {
+    cliSettingsPath = path.join(cliDir, "settings.json");
+    await fs.writeFile(
+      cliSettingsPath,
+      JSON.stringify({
+        permissions: {
+          deny: ["command(rm -rf *)"],
+          allow: ["command(git)"],
+        },
+      }),
+      "utf8",
+    );
+  }
 
   const srv = createHarnessServer({
     adapter: agyAdapter,
     repoRoot: repo,
     defaultCwd: ".",
     globalRoot: null,
+    cliSettingsPath,
     defaultIncludeGlobal: false,
     staticDir,
     port: 0,
@@ -37,6 +78,7 @@ function rawRequest(options: {
   path: string;
   method?: string;
   headers?: Record<string, string>;
+  body?: string;
 }): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
   return new Promise((resolve, reject) => {
     const req = http.request(
@@ -60,6 +102,9 @@ function rawRequest(options: {
       },
     );
     req.on("error", reject);
+    if (options.body !== undefined) {
+      req.write(options.body);
+    }
     req.end();
   });
 }
@@ -152,5 +197,158 @@ describe("createHarnessServer security & API contract", () => {
       headers: { ...headers, "Content-Type": "application/json" },
     });
     expect(rescanRes.status).toBe(200);
+  });
+
+  it("supports Phase 2 simulate endpoints with stale snapshot, opt-in permissions, 413, and 415 guards", async () => {
+    const srv = await setupFixture({ withCliSettings: true });
+    const port = srv.getPort();
+    const jsonHeaders = {
+      Authorization: `Bearer ${srv.token}`,
+      "Content-Type": "application/json",
+    };
+
+    const snapRes = await rawRequest({
+      port,
+      path: "/api/snapshot?cwd=.",
+      headers: { Authorization: `Bearer ${srv.token}` },
+    });
+    const snap = JSON.parse(snapRes.body) as HarnessSnapshot;
+    expect(snap.snapshotId).toMatch(/^snap_/);
+
+    // Unauthenticated rejected
+    const unauth = await rawRequest({
+      port,
+      path: "/api/simulate/hooks",
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        snapshotId: snap.snapshotId,
+        event: "PreToolUse",
+        toolName: "run_command",
+      }),
+    });
+    expect(unauth.status).toBe(401);
+
+    // Stale snapshot rejected with 409
+    const stale = await rawRequest({
+      port,
+      path: "/api/simulate/hooks",
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        snapshotId: "snap_stale",
+        event: "PreToolUse",
+        toolName: "run_command",
+      }),
+    });
+    expect(stale.status).toBe(409);
+
+    // Bad content-type / compression rejected with 415
+    const badCt = await rawRequest({
+      port,
+      path: "/api/simulate/hooks",
+      method: "POST",
+      headers: { Authorization: `Bearer ${srv.token}`, "Content-Type": "text/plain" },
+      body: "{}",
+    });
+    expect(badCt.status).toBe(415);
+
+    const compressed = await rawRequest({
+      port,
+      path: "/api/simulate/hooks",
+      method: "POST",
+      headers: { ...jsonHeaders, "Content-Encoding": "gzip" },
+      body: "{}",
+    });
+    expect(compressed.status).toBe(415);
+
+    // Oversized body returns valid 413 JSON (not socket reset)
+    const bigPayload = JSON.stringify({ pad: "x".repeat(20_000) });
+    const tooLarge = await rawRequest({
+      port,
+      path: "/api/simulate/hooks",
+      method: "POST",
+      headers: jsonHeaders,
+      body: bigPayload,
+    });
+    expect(tooLarge.status).toBe(413);
+    expect(JSON.parse(tooLarge.body).error).toBeTruthy();
+
+    // Default hooks dry-run keeps CLI permissions not_evaluated and hides shell command
+    const dryDefault = await rawRequest({
+      port,
+      path: "/api/simulate/hooks",
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        snapshotId: snap.snapshotId,
+        event: "PreToolUse",
+        toolName: "run_command",
+      }),
+    });
+    expect(dryDefault.status).toBe(200);
+    expect(dryDefault.body).not.toContain("SHOULD_NOT_APPEAR");
+    const dryDefaultJson = JSON.parse(dryDefault.body);
+    expect(dryDefaultJson.matchedCount).toBe(1);
+    expect(dryDefaultJson.cliPermissions.status).toBe("not_evaluated");
+
+    // Opt-in CLI permissions evaluates Deny > Ask > Allow
+    const dryOptIn = await rawRequest({
+      port,
+      path: "/api/simulate/hooks",
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        snapshotId: snap.snapshotId,
+        event: "PreToolUse",
+        toolName: "run_command",
+        includeCliPermissions: true,
+        targetArg: "rm -rf dist",
+      }),
+    });
+    expect(dryOptIn.status).toBe(200);
+    expect(JSON.parse(dryOptIn.body).cliPermissions.decision).toBe("deny");
+
+    // Hook contract validation
+    const contractRes = await rawRequest({
+      port,
+      path: "/api/simulate/hook-contract",
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        event: "PreInvocation",
+        stdoutText: JSON.stringify({ additionalContext: "oops" }),
+      }),
+    });
+    expect(contractRes.status).toBe(200);
+    expect(JSON.parse(contractRes.body).valid).toBe(false);
+
+    // MCP schema cost
+    const mcpItem = snap.items.find((it) => it.category === "mcp");
+    expect(mcpItem).toBeDefined();
+    const mcpRes = await rawRequest({
+      port,
+      path: "/api/simulate/mcp-tax",
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        snapshotId: snap.snapshotId,
+        serverItemId: mcpItem?.id,
+        toolsList: {
+          tools: [
+            {
+              name: "search_docs",
+              description: "Search docs.",
+              inputSchema: { type: "object", properties: { q: { type: "string" } } },
+            },
+          ],
+        },
+        excludedToolNames: ["search_docs"],
+      }),
+    });
+    expect(mcpRes.status).toBe(200);
+    const mcpJson = JSON.parse(mcpRes.body);
+    expect(mcpJson.tokenizer).toBe("bpe-o200k_base");
+    expect(mcpJson.deltaEagerTokens).toBeGreaterThan(0);
   });
 });

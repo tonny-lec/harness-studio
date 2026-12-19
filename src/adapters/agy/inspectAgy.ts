@@ -1,5 +1,11 @@
+import crypto from "node:crypto";
 import path from "node:path";
-import type { HarnessAdapter, InspectInput, InspectResult } from "../../core/adapter.js";
+import type {
+  HarnessAdapter,
+  InspectInput,
+  InspectResult,
+  ParsedHookHandlerRecord,
+} from "../../core/adapter.js";
 import { stableId } from "../../core/adapter.js";
 import type { BoundedReader } from "../../core/boundedReader.js";
 import { TOKEN_ESTIMATOR_ID, estimateTokens, truncateAtLineBoundary } from "../../core/tokens.js";
@@ -136,6 +142,7 @@ export const agyAdapter: HarnessAdapter = {
     const items: HarnessItem[] = [];
     const diagnostics: DiagnosticFinding[] = [];
     const contentById = new Map<string, string>();
+    const hookHandlers: ParsedHookHandlerRecord[] = [];
     const seenRulePaths = new Set<string>();
     const seenSkillNames = new Map<string, { itemId: string; scope: ScopeLayer }>();
     const seenPluginDirs = new Map<string, { itemId: string; scope: ScopeLayer }>();
@@ -450,6 +457,24 @@ export const agyAdapter: HarnessAdapter = {
         diagnosticIds: [],
       });
 
+      const sourceLabel =
+        scope === "global" || scope === "declared_global"
+          ? `Global (${displayPath})`
+          : displayPath.includes("/plugins/")
+            ? `Plugin (${displayPath})`
+            : `Workspace (${displayPath})`;
+
+      for (const h of validation.handlers) {
+        hookHandlers.push({
+          id: stableId("hookh", `${id}:${h.hookName}:${h.event}:${h.groupIndex}:${h.handlerIndex}`),
+          sourceItemId: id,
+          sourcePath: displayPath,
+          sourceLabel,
+          scope,
+          ...h,
+        });
+      }
+
       for (const issue of validation.issues) {
         addDiagnostic({
           severity: issue.severity,
@@ -642,6 +667,27 @@ export const agyAdapter: HarnessAdapter = {
             targetPath: misplacedPath,
             itemId: id,
             fixGuide: `mv ${misplacedPath} ${reader.toDisplayPath(path.join(pluginDir, "hooks.json"), realRepoRoot)}`,
+          });
+          hookHandlers.push({
+            id: stableId("hookh", `${id}:misplaced:${misplacedPath}`),
+            sourceItemId: id,
+            sourcePath: misplacedPath,
+            sourceLabel: `Plugin (${pluginName})`,
+            scope,
+            hookName: pluginName,
+            event: "unknown",
+            groupIndex: 0,
+            handlerIndex: 0,
+            enabled: false,
+            matcher: null,
+            timeoutSeconds: null,
+            isDefaultTimeout: false,
+            isMisplaced: true,
+            invalidReason: {
+              code: "PLUGIN_HOOKS_MISPLACED",
+              message:
+                "hooks/hooks.json が配置されていますが、ネイティブプラグイン直下の hooks.json のみ読み込まれます。",
+            },
           });
         }
 
@@ -995,9 +1041,12 @@ export const agyAdapter: HarnessAdapter = {
       availableCwds.sort();
     }
 
+    const snapshotId = `snap_${crypto.randomBytes(12).toString("hex")}`;
+
     return {
       snapshot: {
         schemaVersion: 1,
+        snapshotId,
         adapterId: AGY_ADAPTER_ID,
         generatedAt: new Date().toISOString(),
         repoName: path.basename(realRepoRoot),
@@ -1022,6 +1071,7 @@ export const agyAdapter: HarnessAdapter = {
         diagnostics,
       },
       contentById,
+      hookHandlers,
     };
   },
 };

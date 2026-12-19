@@ -1,7 +1,16 @@
-import type { HarnessSnapshot } from "../core/types.js";
+import type {
+  AgyHookEvent,
+  CliPermissionsEvaluation,
+  HarnessSnapshot,
+  HookContractResponse,
+  HookDryRunResponse,
+  HookHandlerDryRun,
+  McpSchemaCostResponse,
+} from "../core/types.js";
 
 export const DEMO_SNAPSHOT: HarnessSnapshot = {
   schemaVersion: 1,
+  snapshotId: "snap_demo_v1",
   adapterId: "agy",
   generatedAt: "2026-12-19T00:00:00.000Z",
   repoName: "harness-studio",
@@ -599,3 +608,437 @@ export const DEMO_CONTENT: Record<string, string> = {
     2,
   ),
 };
+
+export const DEMO_CONTRACT_INVALID = JSON.stringify(
+  {
+    additionalContext: "check tests",
+    systemMessage: "flat string",
+  },
+  null,
+  2,
+);
+
+export const DEMO_CONTRACT_VALID: Record<AgyHookEvent, string> = {
+  SessionStart: JSON.stringify(
+    { injectSteps: [{ systemMessage: { systemMessage: "Session initialized." } }] },
+    null,
+    2,
+  ),
+  PreToolUse: JSON.stringify(
+    {
+      decision: "ask",
+      reason: "Requires confirmation.",
+      permissionOverrides: ["command(npm test)"],
+    },
+    null,
+    2,
+  ),
+  PostToolUse: JSON.stringify({ overwriteResult: "[redacted]" }, null, 2),
+  PreInvocation: JSON.stringify(
+    {
+      injectSteps: [{ systemMessage: { systemMessage: "Run tests before finishing." } }],
+      terminationBehavior: "",
+    },
+    null,
+    2,
+  ),
+  PostInvocation: JSON.stringify(
+    { injectSteps: [], terminationBehavior: "force_continue" },
+    null,
+    2,
+  ),
+  Stop: JSON.stringify({ decision: "continue", reason: "Checks are still running." }, null, 2),
+};
+
+export const DEMO_MCP_TOOLS_LIST = {
+  nextCursor: "cursor_page_2",
+  tools: [
+    {
+      name: "search_documents",
+      description:
+        "Full-text semantic search across indexed repository and architecture documentation.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          collections: { type: "array", items: { type: "string" } },
+          limit: { type: "number" },
+          offset: { type: "number" },
+          filters: { type: "object" },
+          sortBy: { type: "string" },
+          includeSnippets: { type: "boolean" },
+          highlight: { type: "boolean" },
+        },
+        required: ["query"],
+      },
+    },
+    {
+      name: "query_analytics",
+      description: "Run read-only analytical aggregations over workspace telemetry events.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          metric: { type: "string" },
+          window: { type: "string" },
+          groupBy: { type: "array", items: { type: "string" } },
+          filters: { type: "object" },
+          limit: { type: "number" },
+        },
+        required: ["metric"],
+      },
+    },
+    {
+      name: "bulk_export",
+      description: "Export matching document bundles into a structured JSON archive payload.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          ids: { type: "array", items: { type: "string" } },
+          format: { type: "string" },
+          includeMetadata: { type: "boolean" },
+        },
+        required: ["ids"],
+      },
+    },
+    {
+      name: "get_document",
+      description: "Fetch a single document record by identifier.",
+      inputSchema: {
+        type: "object",
+        properties: { id: { type: "string" }, version: { type: "string" } },
+        required: ["id"],
+      },
+    },
+    {
+      name: "list_collections",
+      description: "List available documentation collections.",
+      inputSchema: { type: "object", properties: { prefix: { type: "string" } } },
+    },
+    {
+      name: "health_check",
+      description: "Verify server readiness.",
+      inputSchema: { type: "object", properties: {} },
+    },
+  ],
+};
+
+function demoRoughTokens(text: string): number {
+  return Math.max(1, Math.ceil(text.length / 3.6));
+}
+
+export function buildDemoHookDryRun(params: {
+  snapshotId: string;
+  event: AgyHookEvent;
+  toolName: string;
+  targetArg: string;
+  includeCliPermissions: boolean;
+}): HookDryRunResponse {
+  const { snapshotId, event, toolName, targetArg, includeCliPermissions } = params;
+  const handlers: HookHandlerDryRun[] = [
+    {
+      id: "demo_h_ws_safety",
+      sourceItemId: "demo_hooks",
+      sourcePath: ".agents/hooks.json",
+      sourceLabel: "Workspace (.agents/hooks.json)",
+      scope: "workspace",
+      hookName: "safety-gate",
+      event,
+      groupIndex: 0,
+      handlerIndex: 0,
+      enabled: true,
+      matcher: event === "PreToolUse" || event === "PostToolUse" ? "run_command|view_file" : null,
+      matchState:
+        event === "PreToolUse" || event === "PostToolUse"
+          ? toolName === "run_command" || toolName === "view_file"
+            ? "matched"
+            : "skipped"
+          : "matched",
+      matchSpan:
+        toolName === "run_command" || toolName === "view_file"
+          ? { start: 0, end: toolName.length }
+          : undefined,
+      reasonCode: "DEMO_STATIC",
+      reasonText:
+        event === "PreToolUse" || event === "PostToolUse"
+          ? `matcher "run_command|view_file" を ${toolName} に対して静的評価。`
+          : `${event} は matcher 非対応のため全実行時に起動します。`,
+      timeoutSeconds: 10,
+      isDefaultTimeout: false,
+      failPolicy: "fail_open",
+    },
+    {
+      id: "demo_h_global_audit",
+      sourceItemId: "demo_hooks",
+      sourcePath: "~/.gemini/config/hooks.json",
+      sourceLabel: "Global (~/.gemini/config/hooks.json)",
+      scope: "global",
+      hookName: "audit-logger",
+      event,
+      groupIndex: 0,
+      handlerIndex: 0,
+      enabled: true,
+      matcher: event === "PreToolUse" || event === "PostToolUse" ? "*" : null,
+      matchState: "matched",
+      matchSpan: { start: 0, end: toolName.length },
+      reasonCode: "MATCHER_WILDCARD",
+      reasonText:
+        event === "PreToolUse" || event === "PostToolUse"
+          ? `ワイルドカード "*" が ${toolName} に一致。`
+          : `${event} は全実行時に起動します。`,
+      timeoutSeconds: 30,
+      isDefaultTimeout: true,
+      failPolicy: "fail_open",
+    },
+    {
+      id: "demo_h_disabled",
+      sourceItemId: "demo_hooks",
+      sourcePath: ".agents/hooks.json",
+      sourceLabel: "Workspace (.agents/hooks.json)",
+      scope: "workspace",
+      hookName: "legacy-notify",
+      event,
+      groupIndex: 1,
+      handlerIndex: 0,
+      enabled: false,
+      matcher: event === "PreToolUse" || event === "PostToolUse" ? "edit_file" : null,
+      matchState: "disabled",
+      reasonCode: "HOOK_DISABLED",
+      reasonText: "enabled: false により無効化されています。",
+      timeoutSeconds: 30,
+      isDefaultTimeout: true,
+      failPolicy: "fail_open",
+    },
+    {
+      id: "demo_h_misplaced",
+      sourceItemId: "demo_plugin_checks",
+      sourcePath: ".agents/plugins/team-checks/hooks/hooks.json",
+      sourceLabel: "Plugin (team-checks)",
+      scope: "workspace",
+      hookName: "team-checks",
+      event: "unknown",
+      groupIndex: 0,
+      handlerIndex: 0,
+      enabled: false,
+      matcher: null,
+      matchState: "misplaced",
+      reasonCode: "PLUGIN_HOOKS_MISPLACED",
+      reasonText:
+        "hooks/hooks.json が配置されていますが、ネイティブプラグイン直下の hooks.json のみ読み込まれます。",
+      timeoutSeconds: null,
+      isDefaultTimeout: false,
+      failPolicy: "fail_open",
+    },
+  ];
+
+  const matched = handlers.filter((h) => h.matchState === "matched");
+  const skipped = handlers.filter((h) => h.matchState === "skipped" || h.matchState === "disabled");
+  const invalid = handlers.filter((h) => h.matchState === "misplaced");
+  const serialTimeoutSeconds = matched.reduce((sum, h) => sum + (h.timeoutSeconds ?? 30), 0);
+
+  const cliPermissions: CliPermissionsEvaluation = !includeCliPermissions
+    ? {
+        evaluated: false,
+        sourcePath: "~/.gemini/antigravity-cli/settings.json",
+        status: "not_evaluated",
+        mappedAction: toolName === "run_command" ? "command" : "write_file",
+        decision: "not_evaluated",
+        counts: { deny: 0, ask: 0, allow: 0 },
+        matchedRules: [],
+        applicableRulesCount: 0,
+        invalidRuleCount: 0,
+        note: "未評価（オプトインで ~/.gemini/antigravity-cli/settings.json の permissions を読取可能）",
+      }
+    : targetArg.includes("rm -rf")
+      ? {
+          evaluated: true,
+          sourcePath: "~/.gemini/antigravity-cli/settings.json",
+          status: "loaded",
+          mappedAction: "command",
+          decision: "deny",
+          counts: { deny: 2, ask: 1, allow: 3 },
+          matchedRules: [
+            {
+              list: "deny",
+              raw: "command(rm -rf *)",
+              action: "command",
+              target: "rm -rf *",
+              mode: "glob",
+              matched: true,
+            },
+            {
+              list: "ask",
+              raw: "command(*)",
+              action: "command",
+              target: "*",
+              mode: "wildcard",
+              matched: true,
+            },
+          ],
+          applicableRulesCount: 4,
+          invalidRuleCount: 0,
+          note: "Demo: Deny > Ask > Allow 優先順位で静的判定: DENY",
+        }
+      : {
+          evaluated: true,
+          sourcePath: "~/.gemini/antigravity-cli/settings.json",
+          status: "loaded",
+          mappedAction: toolName === "run_command" ? "command" : null,
+          decision: toolName === "run_command" ? "ask" : "unmatched",
+          counts: { deny: 2, ask: 1, allow: 3 },
+          matchedRules:
+            toolName === "run_command"
+              ? (
+                  [
+                    {
+                      list: "ask",
+                      raw: "command(*)",
+                      action: "command",
+                      target: "*",
+                      mode: "wildcard",
+                      matched: true,
+                    },
+                    {
+                      list: "allow",
+                      raw: "command(git)",
+                      action: "command",
+                      target: "git",
+                      mode: "prefix",
+                      matched: targetArg.startsWith("git"),
+                    },
+                  ] as CliPermissionsEvaluation["matchedRules"]
+                ).filter((r) => r.matched)
+              : [],
+          applicableRulesCount: toolName === "run_command" ? 4 : 0,
+          invalidRuleCount: 0,
+          note: "Demo: 実リポジトリでは npm run serve 経由で ~/.gemini/antigravity-cli/settings.json を読み取ります。",
+        };
+
+  return {
+    snapshotId,
+    event,
+    toolName: event === "PreToolUse" || event === "PostToolUse" ? toolName : null,
+    targetArg: targetArg || null,
+    orderGuaranteed: false,
+    matchedCount: matched.length,
+    skippedCount: skipped.length,
+    invalidCount: invalid.length,
+    serialTimeoutSeconds,
+    incompleteTimeout: invalid.length > 0,
+    handlers,
+    cliPermissions,
+  };
+}
+
+export function buildDemoContractResult(
+  event: AgyHookEvent,
+  stdoutText: string,
+): HookContractResponse {
+  try {
+    const parsed = JSON.parse(stdoutText) as Record<string, unknown>;
+    const issues: HookContractResponse["issues"] = [];
+    if ("additionalContext" in parsed) {
+      issues.push({
+        severity: "error",
+        pointer: "$.additionalContext",
+        code: "UNKNOWN_TOP_LEVEL_KEY",
+        message: "未定義トップレベルキー（fail-open により出力全体が無視されるリスク）",
+      });
+    }
+    if (typeof parsed.systemMessage === "string") {
+      issues.push({
+        severity: "error",
+        pointer: "$.systemMessage",
+        code: "UNKNOWN_TOP_LEVEL_KEY",
+        message: "文字列不可（injectSteps[].systemMessage.systemMessage の入れ子が必要）",
+      });
+    }
+    return {
+      event,
+      valid: issues.length === 0,
+      runtimeEffect:
+        issues.length === 0
+          ? "Demo: 契約形式 OK（実検証は npm run serve 上で実行）"
+          : "Demo: protojson 違反を検出（fail-open リスク）",
+      issues,
+      fixTemplate: DEMO_CONTRACT_VALID[event],
+    };
+  } catch {
+    return {
+      event,
+      valid: false,
+      runtimeEffect: "JSON 構文エラー",
+      issues: [
+        {
+          severity: "error",
+          pointer: "$",
+          code: "INVALID_JSON",
+          message: "有効な JSON オブジェクトとして解析できません。",
+        },
+      ],
+      fixTemplate: DEMO_CONTRACT_VALID[event],
+    };
+  }
+}
+
+export function buildDemoMcpCost(
+  snapshotId: string,
+  serverItemId: string,
+  toolsList: unknown,
+  excludedToolNames: string[],
+): McpSchemaCostResponse {
+  const obj = toolsList as { tools?: Array<Record<string, unknown>>; nextCursor?: string };
+  const rawTools = Array.isArray(obj.tools) ? obj.tools : [];
+  const excluded = new Set(excludedToolNames);
+
+  const tools = rawTools.map((t) => {
+    const name = typeof t.name === "string" ? t.name : "unknown";
+    const desc = typeof t.description === "string" ? t.description : "";
+    const schema = (t.inputSchema ?? {}) as Record<string, unknown>;
+    const props = (schema.properties ?? {}) as Record<string, unknown>;
+    const descriptionTokens = demoRoughTokens(desc);
+    const schemaTokens = demoRoughTokens(JSON.stringify(schema));
+    const indexTokens = demoRoughTokens(JSON.stringify({ name, description: desc.slice(0, 80) }));
+    const totalTokens = demoRoughTokens(
+      JSON.stringify({ name, description: desc, inputSchema: schema }),
+    );
+    return {
+      name,
+      excluded: excluded.has(name),
+      indexTokens,
+      descriptionTokens,
+      schemaTokens,
+      totalTokens,
+      paramCount: Object.keys(props).length,
+    };
+  });
+  tools.sort((a, b) => b.totalTokens - a.totalTokens);
+  const baselineIndexTokens = tools.reduce((s, t) => s + t.indexTokens, 0);
+  const baselineSchemaTokens = tools.reduce((s, t) => s + t.totalTokens, 0);
+  const included = tools.filter((t) => !t.excluded);
+  const scenarioIndexTokens = included.reduce((s, t) => s + t.indexTokens, 0);
+  const scenarioSchemaTokens = included.reduce((s, t) => s + t.totalTokens, 0);
+  const deltaEagerTokens = Math.max(0, baselineSchemaTokens - scenarioSchemaTokens);
+  const hasNextCursor = typeof obj.nextCursor === "string" && obj.nextCursor.length > 0;
+
+  return {
+    snapshotId,
+    serverItemId,
+    tokenizer: "demo-approx (実サーバーで BPE o200k_base)",
+    serializationVersion: "json-compact-v1",
+    coverage: hasNextCursor ? "partial" : "complete",
+    hasNextCursor,
+    totalTools: tools.length,
+    excludedCount: tools.filter((t) => t.excluded).length,
+    baselineIndexTokens,
+    baselineSchemaTokens,
+    scenarioIndexTokens,
+    scenarioSchemaTokens,
+    deltaEagerTokens,
+    deltaPercent:
+      baselineSchemaTokens > 0 ? Math.round((deltaEagerTokens / baselineSchemaTokens) * 100) : 0,
+    tools,
+    warnings: hasNextCursor
+      ? ["nextCursor が含まれているため、全ツールの取得が完了していません（部分）。"]
+      : [],
+  };
+}

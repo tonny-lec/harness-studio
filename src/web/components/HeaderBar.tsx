@@ -58,7 +58,6 @@ export function HeaderBar({
             onClick={() => onTabChange("simulate")}
           >
             Simulate
-            <span className="phase-tag">Phase 2</span>
           </button>
           <button
             type="button"

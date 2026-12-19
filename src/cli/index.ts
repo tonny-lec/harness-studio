@@ -4,18 +4,26 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { AGY_HOOK_EVENT_SET, AGY_MATCHER_EVENTS } from "../adapters/agy/constants.js";
 import { agyAdapter } from "../adapters/agy/inspectAgy.js";
+import { evaluateCliPermissions } from "../adapters/agy/permissions.js";
+import { simulateHooksDryRun } from "../adapters/agy/simulateHooks.js";
 import { BoundedReader } from "../core/boundedReader.js";
+import type { AgyHookEvent } from "../core/types.js";
 import { createHarnessServer } from "../server/createServer.js";
 
 interface ParsedArgs {
-  command: "inspect" | "serve" | "help";
+  command: "inspect" | "simulate" | "serve" | "help";
   cwd?: string;
   repo?: string;
   port: number;
   includeGlobal: boolean;
   json: boolean;
   openBrowser: boolean;
+  event: AgyHookEvent;
+  toolName?: string;
+  targetArg?: string;
+  includeCliPermissions: boolean;
 }
 
 function parseCliArgs(argv: string[]): ParsedArgs | { error: string } {
@@ -27,9 +35,11 @@ function parseCliArgs(argv: string[]): ParsedArgs | { error: string } {
       includeGlobal: true,
       json: false,
       openBrowser: true,
+      event: "PreToolUse",
+      includeCliPermissions: false,
     };
   }
-  if (first !== "inspect" && first !== "serve") {
+  if (first !== "inspect" && first !== "simulate" && first !== "serve") {
     return { error: `不明なサブコマンド: ${first}` };
   }
 
@@ -39,6 +49,10 @@ function parseCliArgs(argv: string[]): ParsedArgs | { error: string } {
   let includeGlobal = true;
   let json = false;
   let openBrowser = true;
+  let event: AgyHookEvent = "PreToolUse";
+  let toolName: string | undefined;
+  let targetArg: string | undefined;
+  let includeCliPermissions = false;
 
   for (let i = 1; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -57,6 +71,25 @@ function parseCliArgs(argv: string[]): ParsedArgs | { error: string } {
         return { error: "--port には 0〜65535 の整数が必要です。" };
       }
       port = num;
+    } else if (arg === "--event") {
+      const next = argv[++i];
+      if (!next || !AGY_HOOK_EVENT_SET.has(next)) {
+        return {
+          error:
+            "--event には SessionStart / PreToolUse / PostToolUse / PreInvocation / PostInvocation / Stop が必要です。",
+        };
+      }
+      event = next as AgyHookEvent;
+    } else if (arg === "--tool") {
+      const next = argv[++i];
+      if (!next) return { error: "--tool にはツール名が必要です。" };
+      toolName = next;
+    } else if (arg === "--arg") {
+      const next = argv[++i];
+      if (!next) return { error: "--arg には引数文字列が必要です。" };
+      targetArg = next;
+    } else if (arg === "--include-cli-permissions") {
+      includeCliPermissions = true;
     } else if (arg === "--no-global") {
       includeGlobal = false;
     } else if (arg === "--json") {
@@ -70,13 +103,27 @@ function parseCliArgs(argv: string[]): ParsedArgs | { error: string } {
         includeGlobal: true,
         json: false,
         openBrowser: true,
+        event: "PreToolUse",
+        includeCliPermissions: false,
       };
     } else {
       return { error: `不明なオプション: ${arg}` };
     }
   }
 
-  return { command: first, cwd, repo, port, includeGlobal, json, openBrowser };
+  return {
+    command: first,
+    cwd,
+    repo,
+    port,
+    includeGlobal,
+    json,
+    openBrowser,
+    event,
+    toolName,
+    targetArg,
+    includeCliPermissions,
+  };
 }
 
 async function detectRepoRoot(startDir: string): Promise<string> {
@@ -96,20 +143,28 @@ async function detectRepoRoot(startDir: string): Promise<string> {
 }
 
 function printHelp(): void {
-  process.stdout
-    .write(`Harness Studio (Phase 1: Effective Harness & Context Inspector for Antigravity)
+  process.stdout.write(`Harness Studio (Phase 1 & 2: Inspect + Simulate for Antigravity)
 
 使い方:
-  harness-studio inspect [options]   ハーネス構成と診断結果を出力
-  harness-studio serve [options]     ローカル Web UI を起動 (127.0.0.1 専用)
+  harness-studio inspect [options]    ハーネス構成と診断結果を出力
+  harness-studio simulate [options]   Hooks 静的ドライランと任意の CLI permissions 評価
+  harness-studio serve [options]      ローカル Web UI を起動 (127.0.0.1 専用)
 
-オプション:
+共通オプション:
   --cwd <dir>       対象ディレクトリ (既定: カレントディレクトリ)
   --repo <dir>      リポジトリルート (既定: .git を上位探索)
   --no-global       ~/.gemini/config をスキャン対象から外す
-  --json            JSON 形式で出力 (inspect のみ)
-  --port <n>        待受ポート (serve のみ、既定: 0 = 自動)
-  --no-open         起動時にブラウザを自動で開かない (serve のみ)
+  --json            JSON 形式で出力 (inspect / simulate)
+
+simulate オプション:
+  --event <name>              ライフサイクルイベント (既定: PreToolUse)
+  --tool <name>               matcher 対象ツール名 (PreToolUse/PostToolUse 既定: run_command)
+  --arg <value>               CLI permissions 評価用の対象引数 (任意)
+  --include-cli-permissions   ~/.gemini/antigravity-cli/settings.json の permissions を明示読取
+
+serve オプション:
+  --port <n>        待受ポート (既定: 0 = 自動)
+  --no-open         起動時にブラウザを自動で開かない
 `);
 }
 
@@ -142,6 +197,7 @@ async function main(): Promise<void> {
   const targetCwdAbs = path.resolve(parsed.cwd ?? process.cwd());
   const repoRoot = parsed.repo ? path.resolve(parsed.repo) : await detectRepoRoot(targetCwdAbs);
   const globalRoot = path.join(os.homedir(), ".gemini", "config");
+  const cliSettingsPath = path.join(os.homedir(), ".gemini", "antigravity-cli", "settings.json");
   const relCwd = path.relative(repoRoot, targetCwdAbs).split(path.sep).join("/") || ".";
 
   if (parsed.command === "inspect") {
@@ -180,6 +236,57 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (parsed.command === "simulate") {
+    const reader = new BoundedReader();
+    const { snapshot, hookHandlers } = await agyAdapter.inspect(
+      {
+        repoRoot,
+        targetCwd: targetCwdAbs,
+        globalRoot,
+        includeGlobal: parsed.includeGlobal,
+      },
+      reader,
+    );
+    const effectiveTool = AGY_MATCHER_EVENTS.has(parsed.event)
+      ? (parsed.toolName ?? "run_command")
+      : undefined;
+    const cliPermissions = await evaluateCliPermissions({
+      includeCliPermissions: parsed.includeCliPermissions,
+      settingsPath: cliSettingsPath,
+      toolName: effectiveTool ?? null,
+      targetArg: parsed.targetArg ?? null,
+      reader,
+    });
+    const simResult = simulateHooksDryRun({
+      snapshotId: snapshot.snapshotId,
+      hookHandlers,
+      event: parsed.event,
+      toolName: effectiveTool,
+      targetArg: parsed.targetArg,
+      cliPermissions,
+    });
+
+    if (parsed.json) {
+      process.stdout.write(`${JSON.stringify(simResult, null, 2)}\n`);
+      return;
+    }
+
+    process.stdout.write(
+      [
+        `Harness Studio Simulate (${simResult.event}${simResult.toolName ? ` / ${simResult.toolName}` : ""})`,
+        `Matched: ${simResult.matchedCount}  Skipped: ${simResult.skippedCount}  Invalid: ${simResult.invalidCount}  Serial timeout ceiling: ${simResult.serialTimeoutSeconds}s (仮定・表示順は実行順未保証)`,
+        `CLI Permissions: ${cliPermissions.decision} (${cliPermissions.note})`,
+        "",
+        ...simResult.handlers.map(
+          (h) =>
+            `[${h.matchState.toUpperCase()}] ${h.sourceLabel} / ${h.hookName} — ${h.reasonText}`,
+        ),
+        "",
+      ].join("\n"),
+    );
+    return;
+  }
+
   const cliDir = path.dirname(fileURLToPath(import.meta.url));
   const staticDir = path.resolve(cliDir, "..", "..", "dist");
   const srv = createHarnessServer({
@@ -187,6 +294,7 @@ async function main(): Promise<void> {
     repoRoot,
     defaultCwd: relCwd,
     globalRoot,
+    cliSettingsPath,
     defaultIncludeGlobal: parsed.includeGlobal,
     staticDir,
     port: parsed.port,

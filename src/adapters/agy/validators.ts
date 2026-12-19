@@ -1,4 +1,4 @@
-import type { HookMetadata, McpMetadata } from "../../core/types.js";
+import type { AgyHookEvent, HookMetadata, McpMetadata } from "../../core/types.js";
 import { AGY_HOOK_EVENT_SET, AGY_MATCHER_EVENTS } from "./constants.js";
 import { parseFrontmatter } from "./frontmatter.js";
 import { utf8ByteLength } from "../../core/tokens.js";
@@ -75,13 +75,37 @@ export function validateSkillMd(
   };
 }
 
+export interface RawParsedHookHandler {
+  hookName: string;
+  event: AgyHookEvent | "unknown";
+  groupIndex: number;
+  handlerIndex: number;
+  enabled: boolean;
+  matcher: string | null;
+  timeoutSeconds: number | null;
+  isDefaultTimeout: boolean;
+  invalidReason?: { code: string; message: string };
+}
+
 export interface HooksValidationResult {
   meta: HookMetadata;
   issues: ValidationIssue[];
+  handlers: RawParsedHookHandler[];
+}
+
+function normalizeTimeout(rawTimeout: unknown): { seconds: number; isDefault: boolean } {
+  if (rawTimeout === undefined) {
+    return { seconds: 30, isDefault: true };
+  }
+  if (typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout > 0) {
+    return { seconds: Math.min(Math.round(rawTimeout), 3600), isDefault: false };
+  }
+  return { seconds: 30, isDefault: true };
 }
 
 export function validateHooksJson(content: string): HooksValidationResult {
   const issues: ValidationIssue[] = [];
+  const handlers: RawParsedHookHandler[] = [];
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);
@@ -97,6 +121,22 @@ export function validateHooksJson(content: string): HooksValidationResult {
           fixGuide: "JSON のカンマ・括弧・引用符の構文エラーを修正してください。",
         },
       ],
+      handlers: [
+        {
+          hookName: "(file)",
+          event: "unknown",
+          groupIndex: 0,
+          handlerIndex: 0,
+          enabled: false,
+          matcher: null,
+          timeoutSeconds: null,
+          isDefaultTimeout: false,
+          invalidReason: {
+            code: "HOOKS_INVALID_JSON",
+            message: "JSON として解析できないため、全フックが無視されます。",
+          },
+        },
+      ],
     };
   }
 
@@ -110,6 +150,22 @@ export function validateHooksJson(content: string): HooksValidationResult {
           title: "hooks.json 形式不正",
           summary: "トップレベルはフック名をキーとするオブジェクトである必要があります。",
           fixGuide: '{ "my-hook": { "PreToolUse": [...] } } の形式に修正してください。',
+        },
+      ],
+      handlers: [
+        {
+          hookName: "(file)",
+          event: "unknown",
+          groupIndex: 0,
+          handlerIndex: 0,
+          enabled: false,
+          matcher: null,
+          timeoutSeconds: null,
+          isDefaultTimeout: false,
+          invalidReason: {
+            code: "HOOKS_ROOT_INVALID",
+            message: "トップレベルはフック名をキーとするオブジェクトである必要があります。",
+          },
         },
       ],
     };
@@ -128,6 +184,20 @@ export function validateHooksJson(content: string): HooksValidationResult {
         summary: `フック "${hookName}" の値がオブジェクトではありません。`,
         fixGuide: `"${hookName}" の値をイベントマップオブジェクトに修正してください。`,
       });
+      handlers.push({
+        hookName,
+        event: "unknown",
+        groupIndex: 0,
+        handlerIndex: 0,
+        enabled: false,
+        matcher: null,
+        timeoutSeconds: null,
+        isDefaultTimeout: false,
+        invalidReason: {
+          code: "HOOK_SPEC_INVALID",
+          message: `フック "${hookName}" の値がオブジェクトではありません。`,
+        },
+      });
       continue;
     }
 
@@ -145,9 +215,24 @@ export function validateHooksJson(content: string): HooksValidationResult {
           fixGuide:
             "SessionStart / PreToolUse / PostToolUse / PreInvocation / PostInvocation / Stop のいずれかを使用してください。",
         });
+        handlers.push({
+          hookName,
+          event: "unknown",
+          groupIndex: 0,
+          handlerIndex: 0,
+          enabled,
+          matcher: null,
+          timeoutSeconds: null,
+          isDefaultTimeout: false,
+          invalidReason: {
+            code: "HOOK_UNKNOWN_EVENT",
+            message: `イベント "${key}" は Antigravity 非対応です。`,
+          },
+        });
         continue;
       }
 
+      const eventName = key as AgyHookEvent;
       eventsSeen.add(key);
       if (!Array.isArray(value)) {
         issues.push({
@@ -157,11 +242,26 @@ export function validateHooksJson(content: string): HooksValidationResult {
           summary: `フック "${hookName}" の "${key}" が配列ではありません。`,
           fixGuide: `"${key}" を配列形式に修正してください。`,
         });
+        handlers.push({
+          hookName,
+          event: eventName,
+          groupIndex: 0,
+          handlerIndex: 0,
+          enabled,
+          matcher: null,
+          timeoutSeconds: null,
+          isDefaultTimeout: false,
+          invalidReason: {
+            code: "HOOK_EVENT_NOT_ARRAY",
+            message: `"${key}" が配列ではありません。`,
+          },
+        });
         continue;
       }
 
       if (AGY_MATCHER_EVENTS.has(key)) {
-        for (const group of value) {
+        for (let groupIndex = 0; groupIndex < value.length; groupIndex += 1) {
+          const group = value[groupIndex];
           if (!isRecord(group) || !Array.isArray(group.hooks)) {
             issues.push({
               severity: "critical",
@@ -171,17 +271,63 @@ export function validateHooksJson(content: string): HooksValidationResult {
               fixGuide:
                 '各要素を { "matcher": "run_command", "hooks": [{ "type": "command", "command": "..." }] } に修正してください。',
             });
+            handlers.push({
+              hookName,
+              event: eventName,
+              groupIndex,
+              handlerIndex: 0,
+              enabled,
+              matcher: null,
+              timeoutSeconds: null,
+              isDefaultTimeout: false,
+              invalidReason: {
+                code: "HOOK_MATCHER_WRAPPER_MISSING",
+                message: `${key} は { "matcher": "...", "hooks": [...] } の入れ子構造が必須です。`,
+              },
+            });
             continue;
           }
-          for (const handler of group.hooks) {
+          const matcher = typeof group.matcher === "string" ? group.matcher : "";
+          for (let handlerIndex = 0; handlerIndex < group.hooks.length; handlerIndex += 1) {
+            const handler = group.hooks[handlerIndex];
             handlerCount += 1;
-            checkHookHandler(hookName, key, handler, issues);
+            const invalidReason = checkHookHandler(hookName, key, handler, issues);
+            const timeout = isRecord(handler)
+              ? normalizeTimeout(handler.timeout)
+              : { seconds: 30, isDefault: true };
+            // Never store handler.command inside the IR.
+            handlers.push({
+              hookName,
+              event: eventName,
+              groupIndex,
+              handlerIndex,
+              enabled,
+              matcher,
+              timeoutSeconds: invalidReason ? null : timeout.seconds,
+              isDefaultTimeout: timeout.isDefault,
+              invalidReason,
+            });
           }
         }
       } else {
-        for (const handler of value) {
+        for (let handlerIndex = 0; handlerIndex < value.length; handlerIndex += 1) {
+          const handler = value[handlerIndex];
           handlerCount += 1;
-          checkHookHandler(hookName, key, handler, issues);
+          const invalidReason = checkHookHandler(hookName, key, handler, issues);
+          const timeout = isRecord(handler)
+            ? normalizeTimeout(handler.timeout)
+            : { seconds: 30, isDefault: true };
+          handlers.push({
+            hookName,
+            event: eventName,
+            groupIndex: 0,
+            handlerIndex,
+            enabled,
+            matcher: null,
+            timeoutSeconds: invalidReason ? null : timeout.seconds,
+            isDefaultTimeout: timeout.isDefault,
+            invalidReason,
+          });
         }
       }
     }
@@ -194,6 +340,7 @@ export function validateHooksJson(content: string): HooksValidationResult {
       handlerCount,
     },
     issues,
+    handlers,
   };
 }
 
@@ -202,35 +349,41 @@ function checkHookHandler(
   eventName: string,
   handler: unknown,
   issues: ValidationIssue[],
-): void {
+): { code: string; message: string } | undefined {
   if (!isRecord(handler)) {
+    const message = `フック "${hookName}" のハンドラがオブジェクトではありません。`;
     issues.push({
       severity: "critical",
       code: "HOOK_HANDLER_INVALID",
       title: `${eventName} handler 不正`,
-      summary: `フック "${hookName}" のハンドラがオブジェクトではありません。`,
+      summary: message,
       fixGuide: '{ "type": "command", "command": "./scripts/check.sh" } 形式に修正してください。',
     });
-    return;
+    return { code: "HOOK_HANDLER_INVALID", message };
   }
   if (handler.type !== undefined && handler.type !== "command") {
+    const message = 'Antigravity の hooks.json は現在 type: "command" のみ対応です。';
     issues.push({
       severity: "critical",
       code: "HOOK_UNSUPPORTED_TYPE",
       title: `未対応 hook type (${String(handler.type)})`,
-      summary: 'Antigravity の hooks.json は現在 type: "command" のみ対応です。',
+      summary: message,
       fixGuide: 'type を "command" に変更し、実行コマンドを指定してください。',
     });
+    return { code: "HOOK_UNSUPPORTED_TYPE", message };
   }
   if (typeof handler.command !== "string" || handler.command.trim().length === 0) {
+    const message = `フック "${hookName}" に有効な command 文字列がありません。`;
     issues.push({
       severity: "critical",
       code: "HOOK_MISSING_COMMAND",
       title: `${eventName} command 未指定`,
-      summary: `フック "${hookName}" に有効な command 文字列がありません。`,
+      summary: message,
       fixGuide: "空でない command 文字列を設定してください。",
     });
+    return { code: "HOOK_MISSING_COMMAND", message };
   }
+  return undefined;
 }
 
 export interface ParsedMcpServer {

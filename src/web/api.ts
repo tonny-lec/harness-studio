@@ -1,4 +1,13 @@
-import type { HarnessSnapshot, ItemContentResponse } from "../core/types.js";
+import type {
+  HarnessSnapshot,
+  HookContractRequest,
+  HookContractResponse,
+  HookDryRunRequest,
+  HookDryRunResponse,
+  ItemContentResponse,
+  McpSchemaCostRequest,
+  McpSchemaCostResponse,
+} from "../core/types.js";
 
 let sessionToken: string | null = null;
 
@@ -26,6 +35,18 @@ function authHeaders(): HeadersInit {
   return { Authorization: `Bearer ${token}` };
 }
 
+async function readErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await res.json()) as { error?: unknown };
+    if (typeof data.error === "string" && data.error.trim().length > 0) {
+      return `${data.error} (HTTP ${res.status})`;
+    }
+  } catch {
+    // Fallback to HTTP status message.
+  }
+  return `${fallback} (HTTP ${res.status})`;
+}
+
 export async function fetchSnapshot(params: {
   cwd: string;
   includeGlobal: boolean;
@@ -40,7 +61,7 @@ export async function fetchSnapshot(params: {
     cache: "no-store",
   });
   if (!res.ok) {
-    throw new Error(`スキャン取得に失敗しました (HTTP ${res.status})`);
+    throw new Error(await readErrorMessage(res, "スキャン取得に失敗しました"));
   }
   return (await res.json()) as HarnessSnapshot;
 }
@@ -59,7 +80,7 @@ export async function rescanSnapshot(params: {
     cache: "no-store",
   });
   if (!res.ok) {
-    throw new Error(`再スキャンに失敗しました (HTTP ${res.status})`);
+    throw new Error(await readErrorMessage(res, "再スキャンに失敗しました"));
   }
   return (await res.json()) as HarnessSnapshot;
 }
@@ -80,7 +101,70 @@ export async function fetchItemContent(params: {
     cache: "no-store",
   });
   if (!res.ok) {
-    throw new Error(`本文取得に失敗しました (HTTP ${res.status})`);
+    throw new Error(await readErrorMessage(res, "本文取得に失敗しました"));
   }
   return (await res.json()) as ItemContentResponse;
+}
+
+export class StaleSnapshotError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StaleSnapshotError";
+  }
+}
+
+export async function simulateHooksApi(req: HookDryRunRequest): Promise<HookDryRunResponse> {
+  const res = await fetch("/api/simulate/hooks", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(),
+    },
+    body: JSON.stringify(req),
+    cache: "no-store",
+  });
+  if (res.status === 409) {
+    throw new StaleSnapshotError(await readErrorMessage(res, "スナップショットが古くなっています"));
+  }
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "Hooks ドライランに失敗しました"));
+  }
+  return (await res.json()) as HookDryRunResponse;
+}
+
+export async function validateHookContractApi(
+  req: HookContractRequest,
+): Promise<HookContractResponse> {
+  const res = await fetch("/api/simulate/hook-contract", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(),
+    },
+    body: JSON.stringify(req),
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "Hook 契約検証に失敗しました"));
+  }
+  return (await res.json()) as HookContractResponse;
+}
+
+export async function simulateMcpTaxApi(req: McpSchemaCostRequest): Promise<McpSchemaCostResponse> {
+  const res = await fetch("/api/simulate/mcp-tax", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(),
+    },
+    body: JSON.stringify(req),
+    cache: "no-store",
+  });
+  if (res.status === 409) {
+    throw new StaleSnapshotError(await readErrorMessage(res, "スナップショットが古くなっています"));
+  }
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "MCP スキーマ計測に失敗しました"));
+  }
+  return (await res.json()) as McpSchemaCostResponse;
 }
