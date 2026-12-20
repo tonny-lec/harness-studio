@@ -174,13 +174,12 @@ export function McpSchemaCostPane({ snapshot, isDemoMode, onRescan }: McpSchemaC
       setCopiedConfig(true);
       setTimeout(() => setCopiedConfig(false), 1400);
     } catch {
-      // Clipboard API unavailable.
+      setErrorMsg("クリップボードへのコピーに失敗しました。");
     }
   };
 
   return (
     <div className="workbench-grid">
-      {/* Left Pane: MCP Servers & Import */}
       <aside className="left-pane">
         <h2 className="pane-heading">MCP Servers</h2>
         <div className="source-group">
@@ -285,7 +284,6 @@ export function McpSchemaCostPane({ snapshot, isDemoMode, onRescan }: McpSchemaC
         </div>
       </aside>
 
-      {/* Center Pane: Footprint Comparison & Ranked Tools */}
       <main className="center-pane">
         {staleWarning && (
           <div className="sim-alert-banner">
@@ -434,7 +432,6 @@ export function McpSchemaCostPane({ snapshot, isDemoMode, onRescan }: McpSchemaC
         )}
       </main>
 
-      {/* Right Pane: Selected Tool Breakdown */}
       <aside className="right-pane">
         <div className="inspector-head">
           <h3 className="inspector-path">

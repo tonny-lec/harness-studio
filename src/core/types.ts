@@ -356,6 +356,10 @@ export interface TranscriptStepSummary {
   toolNames: string[];
   exitCode: number | null;
   truncatedFields: string[];
+  content?: never;
+  thinking?: never;
+  args?: never;
+  output?: never;
 }
 
 export interface TranscriptRunTelemetry {

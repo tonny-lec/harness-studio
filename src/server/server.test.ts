@@ -217,7 +217,6 @@ describe("createHarnessServer security & API contract", () => {
     const snap = JSON.parse(snapRes.body) as HarnessSnapshot;
     expect(snap.snapshotId).toMatch(/^snap_/);
 
-    // Unauthenticated rejected
     const unauth = await rawRequest({
       port,
       path: "/api/simulate/hooks",
@@ -231,7 +230,6 @@ describe("createHarnessServer security & API contract", () => {
     });
     expect(unauth.status).toBe(401);
 
-    // Stale snapshot rejected with 409
     const stale = await rawRequest({
       port,
       path: "/api/simulate/hooks",
@@ -245,7 +243,6 @@ describe("createHarnessServer security & API contract", () => {
     });
     expect(stale.status).toBe(409);
 
-    // Bad content-type / compression rejected with 415
     const badCt = await rawRequest({
       port,
       path: "/api/simulate/hooks",
@@ -264,7 +261,6 @@ describe("createHarnessServer security & API contract", () => {
     });
     expect(compressed.status).toBe(415);
 
-    // Oversized body returns valid 413 JSON (not socket reset)
     const bigPayload = JSON.stringify({ pad: "x".repeat(20_000) });
     const tooLarge = await rawRequest({
       port,
@@ -276,7 +272,6 @@ describe("createHarnessServer security & API contract", () => {
     expect(tooLarge.status).toBe(413);
     expect(JSON.parse(tooLarge.body).error).toBeTruthy();
 
-    // Default hooks dry-run keeps CLI permissions not_evaluated and hides shell command
     const dryDefault = await rawRequest({
       port,
       path: "/api/simulate/hooks",
@@ -294,7 +289,6 @@ describe("createHarnessServer security & API contract", () => {
     expect(dryDefaultJson.matchedCount).toBe(1);
     expect(dryDefaultJson.cliPermissions.status).toBe("not_evaluated");
 
-    // Opt-in CLI permissions evaluates Deny > Ask > Allow
     const dryOptIn = await rawRequest({
       port,
       path: "/api/simulate/hooks",
@@ -311,7 +305,6 @@ describe("createHarnessServer security & API contract", () => {
     expect(dryOptIn.status).toBe(200);
     expect(JSON.parse(dryOptIn.body).cliPermissions.decision).toBe("deny");
 
-    // Hook contract validation
     const contractRes = await rawRequest({
       port,
       path: "/api/simulate/hook-contract",
@@ -325,7 +318,6 @@ describe("createHarnessServer security & API contract", () => {
     expect(contractRes.status).toBe(200);
     expect(JSON.parse(contractRes.body).valid).toBe(false);
 
-    // MCP schema cost
     const mcpItem = snap.items.find((it) => it.category === "mcp");
     expect(mcpItem).toBeDefined();
     const mcpRes = await rawRequest({
@@ -364,12 +356,10 @@ describe("createHarnessServer security & API contract", () => {
     const snap = JSON.parse(snapRes.body) as HarnessSnapshot;
     expect(snap.manifest.manifestHash).toMatch(/^[0-9a-f]{16}$/);
 
-    // GET empty suite
     const suite0 = await rawRequest({ port, path: "/api/eval/suite", headers: authHeaders });
     expect(suite0.status).toBe(200);
     expect(JSON.parse(suite0.body).suite.revision).toBe(0);
 
-    // Cross-site mutation rejected
     const crossSite = await rawRequest({
       port,
       path: "/api/eval/variants/pin",
@@ -379,7 +369,6 @@ describe("createHarnessServer security & API contract", () => {
     });
     expect(crossSite.status).toBe(403);
 
-    // Pin variant A
     const pinRes = await rawRequest({
       port,
       path: "/api/eval/variants/pin",
@@ -390,7 +379,6 @@ describe("createHarnessServer security & API contract", () => {
     expect(pinRes.status).toBe(200);
     expect(JSON.parse(pinRes.body).suite.revision).toBe(1);
 
-    // Import run
     const importRes = await rawRequest({
       port,
       path: "/api/eval/runs/import",
@@ -425,7 +413,6 @@ describe("createHarnessServer security & API contract", () => {
     const { runId, suite: s2 } = JSON.parse(importRes.body);
     expect(s2.revision).toBe(2);
 
-    // Stale revision rejected with 409
     const conflict = await rawRequest({
       port,
       path: `/api/eval/runs/${runId}`,
@@ -435,7 +422,6 @@ describe("createHarnessServer security & API contract", () => {
     });
     expect(conflict.status).toBe(409);
 
-    // Update run outcome & tags
     const patchRes = await rawRequest({
       port,
       path: `/api/eval/runs/${runId}`,
@@ -446,7 +432,6 @@ describe("createHarnessServer security & API contract", () => {
     expect(patchRes.status).toBe(200);
     expect(JSON.parse(patchRes.body).suite.revision).toBe(3);
 
-    // Create rubric version
     const rubricRes = await rawRequest({
       port,
       path: "/api/eval/rubrics",
@@ -460,7 +445,6 @@ describe("createHarnessServer security & API contract", () => {
     expect(rubricRes.status).toBe(200);
     expect(JSON.parse(rubricRes.body).suite.rubricVersions).toHaveLength(1);
 
-    // Delete run
     const delRes = await rawRequest({
       port,
       path: `/api/eval/runs/${runId}`,

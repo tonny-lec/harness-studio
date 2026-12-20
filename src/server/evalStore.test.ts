@@ -42,6 +42,8 @@ const SAMPLE_TELEMETRY = {
       truncatedFields: [],
       content: "RAW_SHOULD_BE_STRIPPED",
       thinking: "THINK_SHOULD_BE_STRIPPED",
+      args: { cmd: "SECRET_ARG" },
+      output: "SECRET_OUTPUT",
     },
   ],
 };
@@ -59,6 +61,8 @@ describe("EvalStore", () => {
     const sanitized = sanitizeTelemetry(SAMPLE_TELEMETRY);
     expect(JSON.stringify(sanitized)).not.toContain("RAW_SHOULD_BE_STRIPPED");
     expect(JSON.stringify(sanitized)).not.toContain("THINK_SHOULD_BE_STRIPPED");
+    expect(JSON.stringify(sanitized)).not.toContain("SECRET_ARG");
+    expect(JSON.stringify(sanitized)).not.toContain("SECRET_OUTPUT");
 
     const imported = await store.importRun({
       expectedRevision: 0,
@@ -71,7 +75,6 @@ describe("EvalStore", () => {
     expect(imported.deduplicated).toBe(false);
     expect(imported.suite.revision).toBe(1);
 
-    // Idempotent duplicate import
     const dup = await store.importRun({
       expectedRevision: 1,
       caseId: "case-01",
@@ -83,7 +86,6 @@ describe("EvalStore", () => {
     expect(dup.deduplicated).toBe(true);
     expect(dup.runId).toBe(imported.runId);
 
-    // Stale revision throws RevisionConflictError
     await expect(
       store.updateRun({
         expectedRevision: 0,
@@ -92,7 +94,6 @@ describe("EvalStore", () => {
       }),
     ).rejects.toThrow(RevisionConflictError);
 
-    // Mode check (POSIX)
     const repoDir = path.join(root, imported.suite.repoHash);
     const statDir = await fs.stat(repoDir);
     const statFile = await fs.stat(path.join(repoDir, "suite.json"));

@@ -109,6 +109,20 @@ function evaluateRuleAgainstTarget(
   }
 }
 
+function extractPermissionsOnly(
+  parsed: unknown,
+): { deny: string[]; ask: string[]; allow: string[] } | null {
+  if (!isRecord(parsed) || !isRecord(parsed.permissions)) {
+    return null;
+  }
+  const perms = parsed.permissions;
+  return {
+    deny: isStringArray(perms.deny) ? perms.deny.slice(0, MAX_RULES_PER_LIST) : [],
+    ask: isStringArray(perms.ask) ? perms.ask.slice(0, MAX_RULES_PER_LIST) : [],
+    allow: isStringArray(perms.allow) ? perms.allow.slice(0, MAX_RULES_PER_LIST) : [],
+  };
+}
+
 export async function evaluateCliPermissions(params: {
   includeCliPermissions: boolean;
   settingsPath: string | null;
@@ -187,8 +201,7 @@ export async function evaluateCliPermissions(params: {
     };
   }
 
-  // Strictly read ONLY permissions.{deny, ask, allow}; never retain any other fields.
-  const perms = isRecord(parsed) && isRecord(parsed.permissions) ? parsed.permissions : null;
+  const perms = extractPermissionsOnly(parsed);
   if (!perms) {
     return {
       evaluated: true,
@@ -204,9 +217,9 @@ export async function evaluateCliPermissions(params: {
     };
   }
 
-  const rawDeny = isStringArray(perms.deny) ? perms.deny.slice(0, MAX_RULES_PER_LIST) : [];
-  const rawAsk = isStringArray(perms.ask) ? perms.ask.slice(0, MAX_RULES_PER_LIST) : [];
-  const rawAllow = isStringArray(perms.allow) ? perms.allow.slice(0, MAX_RULES_PER_LIST) : [];
+  const rawDeny = perms.deny;
+  const rawAsk = perms.ask;
+  const rawAllow = perms.allow;
   const counts = { deny: rawDeny.length, ask: rawAsk.length, allow: rawAllow.length };
 
   const allParsed: ParsedPermissionRule[] = [

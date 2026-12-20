@@ -201,13 +201,12 @@ export function HooksDryRunPane({
       setCopiedTemplate(true);
       setTimeout(() => setCopiedTemplate(false), 1400);
     } catch {
-      // Clipboard API unavailable.
+      setContractError("クリップボードへのコピーに失敗しました。");
     }
   };
 
   return (
     <div className="workbench-grid">
-      {/* Left Pane: Scenario Selector */}
       <aside className="left-pane">
         <h2 className="pane-heading">Scenario</h2>
 
@@ -319,7 +318,6 @@ export function HooksDryRunPane({
         )}
       </aside>
 
-      {/* Center Pane: Source-Grouped Dry-Run Results */}
       <main className="center-pane">
         {staleWarning && (
           <div className="sim-alert-banner">
@@ -522,7 +520,6 @@ export function HooksDryRunPane({
         </section>
       </main>
 
-      {/* Right Pane: Handler Evidence + Hook Output Contract Validator */}
       <aside className="right-pane">
         <section className="inspector-section">
           <div className="inspector-head">

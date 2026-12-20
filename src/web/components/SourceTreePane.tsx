@@ -56,9 +56,9 @@ function RuleBullet({ item }: { item: HarnessItem }) {
   if (item.capBytes === null || item.expandedBytes === null) {
     return null;
   }
-  // Map 0..30,000 B across the 64px mini bullet track; cap hairline sits at 24,000 / 30,000 = 80%.
-  const scaleMax = item.capBytes * 1.25;
-  const capPos = 80;
+  const CAP_TRACK_HEADROOM_RATIO = 1.25;
+  const scaleMax = item.capBytes * CAP_TRACK_HEADROOM_RATIO;
+  const capPos = 100 / CAP_TRACK_HEADROOM_RATIO;
   const widthPct = Math.min(100, Math.max(4, (item.expandedBytes / scaleMax) * 100));
   const isOverflow = item.expandedBytes > item.capBytes;
   return (

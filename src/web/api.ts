@@ -50,7 +50,7 @@ async function readErrorMessage(res: Response, fallback: string): Promise<string
       return `${data.error} (HTTP ${res.status})`;
     }
   } catch {
-    // Fallback to HTTP status message.
+    return `${fallback} (HTTP ${res.status})`;
   }
   return `${fallback} (HTTP ${res.status})`;
 }

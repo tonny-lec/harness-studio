@@ -1497,11 +1497,10 @@ export const DEMO_EVAL_SUITE: EvalSuiteState = {
     },
   ],
   runs: [
-    // case-01: Fail -> Pass (improved) — keep B selected first as Fail example in Demo 3a
     makeDemoRun({
-      id: "run_000000000000001b",
+      id: "run_000000000000001a",
       caseId: "case-01",
-      variant: "B",
+      variant: "A",
       sha: DEMO_SHA_CASE01_B,
       outcome: "fail",
       model: "gemini-4-neon-high",
@@ -1517,9 +1516,9 @@ export const DEMO_EVAL_SUITE: EvalSuiteState = {
       anchors: [{ lineNumber: 5, stepIndex: 4, summary: "run_command exit 1" }],
     }),
     makeDemoRun({
-      id: "run_000000000000001a",
+      id: "run_000000000000001b",
       caseId: "case-01",
-      variant: "A",
+      variant: "B",
       sha: DEMO_SHA_UNLOADED,
       outcome: "pass",
       model: "gemini-4-neon-high",
@@ -1530,7 +1529,6 @@ export const DEMO_EVAL_SUITE: EvalSuiteState = {
       nonZeroExitCount: 0,
       elapsedMs: 91_000,
     }),
-    // case-02: Fail -> Pass (improved)
     makeDemoRun({
       id: "run_000000000000002a",
       caseId: "case-02",
@@ -1560,7 +1558,6 @@ export const DEMO_EVAL_SUITE: EvalSuiteState = {
       nonZeroExitCount: 0,
       elapsedMs: 74_000,
     }),
-    // case-03: Pass -> Fail (regressed)
     makeDemoRun({
       id: "run_000000000000003a",
       caseId: "case-03",
@@ -1591,7 +1588,6 @@ export const DEMO_EVAL_SUITE: EvalSuiteState = {
       tags: ["rule_ignored", "loop_thrashing"],
       anchors: [{ lineNumber: 14, stepIndex: 13, summary: "AssertionError exit 1" }],
     }),
-    // case-04: Both pass (and truncated log on A)
     makeDemoRun({
       id: "run_000000000000004a",
       caseId: "case-04",
@@ -1621,7 +1617,6 @@ export const DEMO_EVAL_SUITE: EvalSuiteState = {
       nonZeroExitCount: 0,
       elapsedMs: 39_000,
     }),
-    // case-05: Both fail
     makeDemoRun({
       id: "run_000000000000005a",
       caseId: "case-05",
@@ -1651,7 +1646,6 @@ export const DEMO_EVAL_SUITE: EvalSuiteState = {
       elapsedMs: 92_000,
       tags: ["wrong_tool"],
     }),
-    // case-06: Pass -> Pass with model mismatch confounder
     makeDemoRun({
       id: "run_000000000000006a",
       caseId: "case-06",
@@ -1680,7 +1674,6 @@ export const DEMO_EVAL_SUITE: EvalSuiteState = {
       nonZeroExitCount: 0,
       elapsedMs: 51_000,
     }),
-    // case-07: Inconclusive (unloaded)
     makeDemoRun({
       id: "run_000000000000007a",
       caseId: "case-07",
@@ -1709,7 +1702,6 @@ export const DEMO_EVAL_SUITE: EvalSuiteState = {
       nonZeroExitCount: 0,
       elapsedMs: 28_000,
     }),
-    // case-08: Unjudged one-sided
     makeDemoRun({
       id: "run_000000000000008a",
       caseId: "case-08",

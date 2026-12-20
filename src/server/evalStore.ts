@@ -92,7 +92,6 @@ function sanitizeStepSummary(raw: unknown): TranscriptStepSummary {
         .slice(0, 12)
         .map((t) => t.slice(0, 64))
     : [];
-  // Strictly allowlisted metadata ONLY; raw content/thinking/args/output are never retained.
   return {
     lineNumber,
     stepIndex,

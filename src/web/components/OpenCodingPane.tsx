@@ -96,7 +96,9 @@ export function OpenCodingPane({
   onDeleteRun,
   onCreateRubricVersion,
 }: OpenCodingPaneProps) {
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(suite.runs[0]?.id ?? null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(
+    () => suite.runs.find((r) => r.outcome === "fail")?.id ?? suite.runs[0]?.id ?? null,
+  );
   const [importCaseId, setImportCaseId] = useState("");
   const [importVariant, setImportVariant] = useState<EvalVariantSlot | "">("B");
   const [importProgress, setImportProgress] = useState<string | null>(null);
@@ -274,7 +276,6 @@ export function OpenCodingPane({
 
   return (
     <div className="workbench-grid">
-      {/* Left Pane: Import + Case Queue + Failure-Mode Pareto */}
       <aside className="left-pane">
         <div className="mcp-import-box">
           <div
@@ -406,7 +407,6 @@ export function OpenCodingPane({
         )}
       </aside>
 
-      {/* Center Pane: Telemetry Strip + Step-Anchored Trajectory */}
       <main className="center-pane">
         {!selectedRun ? (
           <div className="panel-card empty-state">
@@ -531,7 +531,6 @@ export function OpenCodingPane({
         )}
       </main>
 
-      {/* Right Pane: Judgment, Tags, Note, Rubric & Export */}
       <aside className="right-pane">
         {!selectedRun ? (
           <div className="empty-state">ケース未選択</div>

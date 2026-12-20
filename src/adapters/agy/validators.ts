@@ -85,6 +85,7 @@ export interface RawParsedHookHandler {
   timeoutSeconds: number | null;
   isDefaultTimeout: boolean;
   invalidReason?: { code: string; message: string };
+  command?: never;
 }
 
 export interface HooksValidationResult {
@@ -295,7 +296,6 @@ export function validateHooksJson(content: string): HooksValidationResult {
             const timeout = isRecord(handler)
               ? normalizeTimeout(handler.timeout)
               : { seconds: 30, isDefault: true };
-            // Never store handler.command inside the IR.
             handlers.push({
               hookName,
               event: eventName,
@@ -386,10 +386,51 @@ function checkHookHandler(
   return undefined;
 }
 
+export type SanitizedMcpPreview =
+  | {
+      server: string;
+      transport: "stdio";
+      command: string;
+      argsCount: number;
+      envKeys: string[];
+      env?: never;
+      headers?: never;
+      url?: never;
+      serverUrl?: never;
+    }
+  | {
+      server: string;
+      transport: "streamable_http" | "legacy_sse";
+      endpointHost: string;
+      headerKeys: string[];
+      envKeys: string[];
+      env?: never;
+      headers?: never;
+      url?: never;
+      serverUrl?: never;
+    }
+  | {
+      server: string;
+      transport: "invalid";
+      envKeys: string[];
+      env?: never;
+      headers?: never;
+      url?: never;
+      serverUrl?: never;
+    }
+  | {
+      name: string;
+      status: "invalid_definition";
+      env?: never;
+      headers?: never;
+      url?: never;
+      serverUrl?: never;
+    };
+
 export interface ParsedMcpServer {
   name: string;
   meta: McpMetadata;
-  sanitizedPreview: Record<string, unknown>;
+  sanitizedPreview: SanitizedMcpPreview;
   issues: ValidationIssue[];
 }
 

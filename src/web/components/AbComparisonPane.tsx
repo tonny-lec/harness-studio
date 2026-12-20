@@ -52,7 +52,6 @@ export function AbComparisonPane({
 
   return (
     <div className="workbench-grid">
-      {/* Left Pane: Variant Pins, Eligibility Funnel, Confounder Radar */}
       <aside className="left-pane">
         <div className="source-group">
           <h2 className="pane-heading" style={{ marginBottom: 4 }}>
@@ -154,7 +153,6 @@ export function AbComparisonPane({
         </div>
       </aside>
 
-      {/* Center Pane: 2x2 Matrix + Telemetry Deltas + Paired Cases */}
       <main className="center-pane">
         <section className="panel-card">
           <div className="budget-header" style={{ marginBottom: 10 }}>
@@ -282,7 +280,6 @@ export function AbComparisonPane({
         </section>
       </main>
 
-      {/* Right Pane: Manifest Diff & Selected Case Detail */}
       <aside className="right-pane">
         <section className="inspector-section">
           <div className="budget-header" style={{ marginBottom: 6 }}>

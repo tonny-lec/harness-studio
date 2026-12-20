@@ -74,7 +74,6 @@ select {
   font-family: var(--font-mono);
 }
 
-/* App Shell */
 .app-shell {
   display: flex;
   flex-direction: column;
@@ -82,7 +81,6 @@ select {
   overflow: hidden;
 }
 
-/* Header */
 .header-bar {
   height: 48px;
   flex-shrink: 0;
@@ -263,7 +261,6 @@ select {
   justify-content: space-between;
 }
 
-/* Badges */
 .pill {
   display: inline-flex;
   align-items: center;
@@ -310,7 +307,6 @@ select {
   color: var(--on-surface-variant);
 }
 
-/* 3-Pane Workbench Grid */
 .workbench-grid {
   flex: 1;
   display: grid;
@@ -319,7 +315,6 @@ select {
   overflow: hidden;
 }
 
-/* Left Pane — 1-line Source Tree */
 .left-pane {
   background: var(--surface-low);
   border-right: 1px solid var(--outline-variant);
@@ -527,7 +522,6 @@ select {
   color: var(--partial);
 }
 
-/* Center Pane */
 .center-pane {
   padding: 16px;
   overflow-y: auto;
@@ -657,7 +651,6 @@ select {
   color: var(--on-surface-variant);
 }
 
-/* Diagnostics Table */
 .diag-header {
   display: flex;
   align-items: center;
@@ -765,7 +758,6 @@ select {
   color: var(--trim);
 }
 
-/* Right Pane — Visual Inspector */
 .right-pane {
   background: var(--surface-lowest);
   border-left: 1px solid var(--outline-variant);
@@ -813,7 +805,6 @@ select {
   text-transform: uppercase;
 }
 
-/* Precedence Lane Diagram */
 .precedence-lane {
   display: flex;
   align-items: center;
@@ -871,7 +862,6 @@ select {
   margin: 0;
 }
 
-/* @include 24KB Cut-Line Stacked Bar */
 .cutline-wrap {
   position: relative;
   margin-top: 4px;
@@ -1063,7 +1053,6 @@ select {
   text-align: center;
 }
 
-/* Phase 2 — Simulate */
 .simulate-shell {
   flex: 1;
   display: flex;
@@ -1616,7 +1605,6 @@ select {
   font-size: 12px;
 }
 
-/* Phase 3 — Evaluate */
 .eval-strip-chips {
   display: inline-flex;
   align-items: center;

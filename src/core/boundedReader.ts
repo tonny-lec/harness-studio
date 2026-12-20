@@ -80,18 +80,6 @@ export class BoundedReader {
     }
   }
 
-  public expandPath(rawPath: string, baseDir: string, repoRoot: string): string {
-    if (rawPath === "~") return this.homeDir;
-    if (rawPath.startsWith("~/")) {
-      return path.join(this.homeDir, rawPath.slice(2));
-    }
-    if (path.isAbsolute(rawPath)) {
-      return path.normalize(rawPath);
-    }
-    // Prefer baseDir; caller can fall back to repoRoot separately if desired.
-    return path.resolve(baseDir, rawPath);
-  }
-
   public async resolveConfined(
     rawPath: string,
     baseDir: string,
@@ -235,7 +223,6 @@ export class BoundedReader {
       const entries: Array<{ name: string; isDir: boolean; isFile: boolean }> = [];
       for (const d of dirents) {
         if (d.isSymbolicLink()) {
-          // Verify symlink target stays inside allowed roots before surfacing.
           const child = await this.resolveConfined(
             path.join(resolved.realPath, d.name),
             resolved.realPath,

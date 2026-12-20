@@ -27,17 +27,13 @@ describe("agyAdapter.inspect", () => {
     const repo = await makeTempDir("hs-agy-repo-");
     const globalDir = await makeTempDir("hs-agy-global-");
 
-    // Root standalone AGENTS.md with noisy YAML frontmatter
     await write(
       path.join(repo, "AGENTS.md"),
       "---\nname: root\n---\n# Root rules\nKeep it small.\n",
     );
-    // Nested GEMINI.md
     await write(path.join(repo, "packages/app/GEMINI.md"), "# Nested app rules\n");
-    // Coexisting CLAUDE.md
     await write(path.join(repo, "CLAUDE.md"), "# Claude rules\n");
 
-    // Included child file pushing architecture.md past 24,000 B
     const bigLine = "rule-line-" + "x".repeat(90) + "\n";
     await write(path.join(repo, ".agents/rules/docs/api.md"), bigLine.repeat(260));
     await write(
@@ -102,7 +98,6 @@ describe("agyAdapter.inspect", () => {
     const repo = await makeTempDir("hs-agy-ext-");
     const globalDir = await makeTempDir("hs-agy-global-");
 
-    // Workspace skill shadows global skill; missing description -> Critical
     await write(
       path.join(repo, ".agents/skills/deploy-runbook/SKILL.md"),
       `---\nname: deploy-runbook\ndescription: Deploy runbook\n---\n${"line\n".repeat(1500)}`,
@@ -113,7 +108,6 @@ describe("agyAdapter.inspect", () => {
     );
     await write(path.join(repo, ".agents/skills/broken-skill/SKILL.md"), "# No frontmatter\n");
 
-    // Native plugin with misplaced hooks/hooks.json
     await write(
       path.join(repo, ".agents/plugins/team-checks/plugin.json"),
       JSON.stringify({ name: "team-checks" }),
@@ -123,7 +117,6 @@ describe("agyAdapter.inspect", () => {
       JSON.stringify({ gate: { PreToolUse: [{ matcher: "*", hooks: [{ command: "echo hi" }] }] } }),
     );
 
-    // Global plugin disabled via config.json override
     await write(
       path.join(globalDir, "plugins/unused-kit/plugin.json"),
       JSON.stringify({ name: "unused-kit" }),
@@ -133,7 +126,6 @@ describe("agyAdapter.inspect", () => {
       JSON.stringify({ plugins: { "unused-kit": { enabled: false } } }),
     );
 
-    // Invalid workspace hooks.json (PreToolUse missing matcher wrapper + bad event)
     await write(
       path.join(repo, ".agents/hooks.json"),
       JSON.stringify({
@@ -144,7 +136,6 @@ describe("agyAdapter.inspect", () => {
       }),
     );
 
-    // MCP config with secret env value + legacy /sse endpoint + embedded URL creds
     const secretValue = "SUPER_SECRET_TOKEN_XYZ_98765";
     await write(
       path.join(globalDir, "mcp_config.json"),
@@ -173,7 +164,6 @@ describe("agyAdapter.inspect", () => {
       reader,
     );
 
-    // Secrets must NEVER appear anywhere in snapshot or contentById.
     const serialized = JSON.stringify(snapshot);
     expect(serialized).not.toContain(secretValue);
     expect(serialized).not.toContain("user:pass");

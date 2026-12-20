@@ -520,7 +520,6 @@ export const agyAdapter: HarnessAdapter = {
       for (const server of validation.servers) {
         const hasCritical = server.issues.some((i) => i.severity === "critical");
         const id = stableId("item", `mcp:${scope}:${displayPath}:${server.name}`);
-        // Never expose raw env values, auth headers, or URL credentials.
         contentById.set(id, JSON.stringify(server.sanitizedPreview, null, 2));
 
         items.push({
@@ -582,6 +581,7 @@ export const agyAdapter: HarnessAdapter = {
       const displayPath = reader.toDisplayPath(manifestRead.realPath, realRepoRoot);
       let pluginName = dirName;
       let declaredDisabled = false;
+      let invalidPluginJson = false;
       try {
         const parsed: unknown = JSON.parse(manifestRead.content);
         if (isRecord(parsed)) {
@@ -591,7 +591,7 @@ export const agyAdapter: HarnessAdapter = {
           if (parsed.disabled === true) declaredDisabled = true;
         }
       } catch {
-        // Handled via diagnostic below.
+        invalidPluginJson = true;
       }
 
       const override = pluginOverrides.get(dirName);
@@ -626,11 +626,13 @@ export const agyAdapter: HarnessAdapter = {
         scope,
         status: isShadowed
           ? "shadowed"
-          : !isEnabled
-            ? "disabled"
-            : misplacedHooks
-              ? "error"
-              : "loaded",
+          : invalidPluginJson
+            ? "error"
+            : !isEnabled
+              ? "disabled"
+              : misplacedHooks
+                ? "error"
+                : "loaded",
         disclosure: "reference_only",
         bytes: manifestRead.bytes,
         expandedBytes: manifestRead.bytes,
@@ -646,15 +648,30 @@ export const agyAdapter: HarnessAdapter = {
         ),
         resolutionReason: isShadowed
           ? `同名プラグイン "${dirName}" が上位スコープ (${existing.scope}) に存在します。`
-          : !isEnabled
-            ? "無効化されているため配下のルール・スキル・フック・MCP は読み込まれません。"
-            : misplacedHooks
-              ? "hooks/hooks.json が配置されていますが、ネイティブプラグインは直下の hooks.json のみ読み込みます。"
-              : "有効なプラグインバンドルです。",
+          : invalidPluginJson
+            ? "plugin.json の JSON 構文が不正です。"
+            : !isEnabled
+              ? "無効化されているため配下のルール・スキル・フック・MCP は読み込まれません。"
+              : misplacedHooks
+                ? "hooks/hooks.json が配置されていますが、ネイティブプラグインは直下の hooks.json のみ読み込みます。"
+                : "有効なプラグインバンドルです。",
         includeSegments: [],
         hasRawContent: true,
         diagnosticIds: [],
       });
+
+      if (invalidPluginJson && !isShadowed) {
+        addDiagnostic({
+          severity: "critical",
+          precision: "verified",
+          code: "PLUGIN_INVALID_JSON",
+          title: "plugin.json 構文エラー",
+          summary: `${displayPath} の JSON 構文が不正なため、プラグインメタデータを解析できません。`,
+          targetPath: displayPath,
+          itemId: id,
+          fixGuide: "plugin.json の構文エラー（カンマ・括弧・引用符）を修正してください。",
+        });
+      }
 
       if (isEnabled && !isShadowed) {
         if (misplacedHooks) {
@@ -798,7 +815,6 @@ export const agyAdapter: HarnessAdapter = {
         scope: baseScope,
       });
 
-      // Declared JSON manifests (rules.json, skills.json, plugins.json)
       for (const kind of ["rules", "skills", "plugins"] as const) {
         const resolvedManifest = await resolveJsonManifest({
           manifestPath: path.join(dotDir, `${kind}.json`),
@@ -895,7 +911,6 @@ export const agyAdapter: HarnessAdapter = {
       }
     };
 
-    // 1. Workspace hierarchical walk (CWD -> repoRoot)
     const ancestors = getAncestorDirs(resolvedTarget.realPath, realRepoRoot);
     for (const dir of ancestors) {
       const relLabel = reader.toDisplayPath(dir, realRepoRoot);
@@ -922,7 +937,6 @@ export const agyAdapter: HarnessAdapter = {
         }
       }
 
-      // Check coexisting CLAUDE.md
       const claudeRead = await reader.readFileConfined(path.join(dir, "CLAUDE.md"), dir, [
         realRepoRoot,
       ]);
@@ -956,7 +970,6 @@ export const agyAdapter: HarnessAdapter = {
       }
     }
 
-    // 2. Global discovery (~/.gemini/config)
     if (effectiveIncludeGlobal && realGlobalRoot) {
       for (const fileName of AGY_RULE_FILENAMES) {
         await addRuleFile({
@@ -976,7 +989,6 @@ export const agyAdapter: HarnessAdapter = {
       });
     }
 
-    // 3. Allocate 20,000-token rules budget (demote largest eligible rules first)
     const eligibleRules = items.filter(
       (it) =>
         it.category === "rule" &&

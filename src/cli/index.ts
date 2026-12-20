@@ -174,9 +174,12 @@ function openUrlInBrowser(url: string): void {
   const args = platform === "win32" ? ["/c", "start", "", url] : [url];
   try {
     const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+    child.on("error", () => {
+      process.stderr.write("ブラウザ自動起動に失敗しました。上記 URL を手動で開いてください。\n");
+    });
     child.unref();
   } catch {
-    // URL is already printed to stdout for manual open.
+    process.stderr.write("ブラウザ自動起動に失敗しました。上記 URL を手動で開いてください。\n");
   }
 }
 

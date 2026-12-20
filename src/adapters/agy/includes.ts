@@ -206,8 +206,6 @@ export async function expandRuleIncludes(params: {
     new Set([rootFileRealPath]),
   );
 
-  // Attribute root segment bytes strictly to the root file minus raw include directives,
-  // while keeping segment totals clear for visual stacking.
   return {
     expandedText,
     expandedBytes: utf8ByteLength(expandedText),
