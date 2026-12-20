@@ -1,33 +1,41 @@
 # 検証手順
 
-リポジトリのルートでロック済み依存を `npm ci` で用意します。認証情報や実モデルは不要です。
+リポジトリルートで `npm ci` を実行後、認証情報や実モデルなしで以下を検証できます。
 
 ```sh
-npm test -- src/export/runner.test.ts
-npm run build && npm test && npm run format:check
-git diff --check
+npm run format:check
+npm run build
+npx vitest run
 ```
 
-ビルドには TypeScript の型検査を含みます。生成用の .mjs は Vite が文字列として読み込むため、型検査とは別に構文と実行の両方をテストします。
+> [!NOTE]
+> `src/server/server.test.ts` は `127.0.0.1` のループバック TCP を待受けるため、ネットワーク遮断サンドボックス内では `EPERM` になります。通常のローカル環境で実行してください。
 
-## 契約ごとの確認
+## テスト契約一覧（全 12 スイート）
 
-| 対象                                                                                                                  | 観測するもの                                                                                                                                                                                                              |
-| --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [生成されたランナー](src/export/runner.test.ts)                                                                       | 実際のパックを一時ディレクトリへ書き出し、SDK 境界だけを模擬して Node.js の別プロセスで実行。ターン数、終了コード、完了イベント、コマンド照合、再試行、試行別の成果物、失敗時の停止、記録の再読込、改善ツールの動作を確認 |
-| [Codex Runner](src/export/exportCodexRunnerPack.test.ts)                                                              | ファイル一覧、マニフェスト、プロンプト、両スクリプトの node --check                                                                                                                                                       |
-| [Agent Skill](src/export/exportAgentSkill.test.ts)                                                                    | 名前の制約、説明の引用、参照の解決、条件と確認項目の引き継ぎ                                                                                                                                                              |
-| [ZIP の往復](src/export/zipBundle.test.ts)                                                                            | 全テンプレートと 3 種類のパックの組み合わせで圧縮・展開し、CRC、ファイル数、内容、設計の再読込を確認                                                                                                                      |
-| [Claude Code Pack](src/export/exportClaudeCodePack.test.ts)                                                           | コマンド名、引数、成果物、ループの終了、判定形式                                                                                                                                                                          |
-| [設計 JSON](src/export/workflowJson.test.ts)、[検証](src/utils/validateWorkflow.test.ts)                              | v2 の往復、任意のコマンド、空欄、重複 ID、試行上限、出口のないループ                                                                                                                                                      |
-| [実行計画](src/export/plan.test.ts)、[指示](src/export/stepPrompt.test.ts)、[ストア](src/store/workflowStore.test.ts) | 工程順、既定値、項目の編集と複製の独立性                                                                                                                                                                                  |
+| テストファイル                                                    | 検証対象                                                                                       |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [boundedReader.test.ts](src/core/boundedReader.test.ts)           | 許可ルート封じ込め、symlink 脱出拒否、macOS `/var` ↔ `/private/var` 正規化                     |
+| [tokens.test.ts](src/core/tokens.test.ts)                         | `o200k_base` BPE 推定、日本語混在ケース、UTF-8 行境界切り詰め                                  |
+| [streamingSha256.test.ts](src/core/streamingSha256.test.ts)       | `node:crypto` SHA-256 との一致（境界長・UTF-8・任意チャンク分割）                              |
+| [evalComparison.test.ts](src/core/evalComparison.test.ts)         | マニフェスト差分、2×2 行列、Eligibility Funnel、交絡検知、Pareto、既定エクスポートのメモ除外   |
+| [inspectAgy.test.ts](src/adapters/agy/inspectAgy.test.ts)         | 階層探索、`@include` 24KB 制限・循環検知、Plugin 配置誤り、MCP 秘密値非露出、20k 予算降格      |
+| [safeRegex.test.ts](src/adapters/agy/safeRegex.test.ts)           | ワイルドカード・完全一致・部分一致あいまい警告・構文エラー・ReDoS 敵対パターン拒否             |
+| [simulateHooks.test.ts](src/adapters/agy/simulateHooks.test.ts)   | 個別 `enabled`、配置誤り、`command` 非保持、既定 30s、6 イベント Protojson 契約検証            |
+| [permissions.test.ts](src/adapters/agy/permissions.test.ts)       | オプトイン未読取、`Deny > Ask > Allow`、`regex:`/`glob`、非 `permissions` 値非露出             |
+| [simulateMcpTax.test.ts](src/adapters/agy/simulateMcpTax.test.ts) | BPE 合計と除外差分、`nextCursor` 部分扱い、深さ/ツール数上限、原本非エコー                     |
+| [transcriptParser.test.ts](src/web/transcriptParser.test.ts)      | 実 `transcript.jsonl` 形式、CRLF、不正行、2 MiB 超行スキップ、原本本文の `telemetry` 非混入    |
+| [evalStore.test.ts](src/server/evalStore.test.ts)                 | `0700`/`0600` 権限、symlink 拒否、アトミック書込、CAS `409`、冪等インポート、生フィールド排除  |
+| [server.test.ts](src/server/server.test.ts)                       | `401`/`403`/`409`/`413`/`415`、`Sec-Fetch-Site`、Simulate / Evaluate 全 API の統合セキュリティ |
 
-テストは Vitest の Node 環境で動きます。ストア用の localStorage は [setup.ts](src/test/setup.ts) で代替します。失敗例と、同じ境界を通過できる正常例を残してください。UI、実 SDK のバージョン差、モデルが指示に従うか、実際の課金や実行時間は自動テストの対象外です。
+## 手動ブラウザ E2E チェックリスト
 
-## 画面と ZIP の確認
-
-1. `npm run dev` で「バグを直す」を作り、チェックに `npm test && echo done` を入力。書き出しで ZIP が無効、JSON は有効であることを確認。エラーから同じ工程に戻り、`npm test` に変更。
-2. Skill の ZIP を展開して、SKILL.md 内のリンクと照合。Codex Runner の ZIP の manifest.json とチェック用の指示に `npm test` が入ることを確認。幅 390px でも設定欄とファイル一覧にアクセスできることを確認。
-3. 同じパックの成功と失敗の run-report.json を「実行結果」に並べる。不合格と再試行の件数を照合し、工程名を押すと編集できることを確認。
-4. 指示を変更後に同じ記録を開く。工程番号のみになり、古い結果から別の工程を編集できないことを確認。一覧に戻って開き直すと設計だけが残る。
-5. 実モデル評価は[調査メモの比較手順](docs/RESEARCH.md)に従い、テスト用のコピーと予算を別途用意する。SDK の模擬結果を品質評価に使わない。
+1. `npm run serve` を起動し、URL フラグメント（`#token=...`）がアドレスバーから消えることを確認。
+2. **Inspect**: `CWD` 切替、`Global (~/.gemini/config)` トグル、折りたたまれた `Skills` グループの開閉、`On-Demand` 本文表示、`Rescan` を確認。
+3. **Simulate**:
+   - `Hooks Dry-Run` でイベント・ツール名切替、`CLI settings.json を読み込む` のトグル、Protojson `不正サンプル` / `有効サンプル` 検証を確認。
+   - `MCP Schema Cost` で `tools/list` JSON のファイル選択・貼付、チェック解除による What-if 差分再計算、`Raw Schema Preview` の既定折りたたみを確認。
+4. **Evaluate**:
+   - `Open Coding & Rubrics` で `transcript.jsonl` を読み込み、`j`/`k`/`1`/`2`/`3`/`z` ショートカット、行アンカー固定、失敗タグの Rubric 昇格、メモ除外既定エクスポートを確認。
+   - サーバー再起動後に `原本未読込` 表示へ切り替わり、同一 SHA-256 の再インポートで本文抜粋が復帰することを確認。
+   - `Harness A/B Comparison` で Variant A/B の固定、2×2 マトリクス、交絡因子、`横並びトレース比較` モーダルを確認。
