@@ -1,4 +1,10 @@
 import type {
+  EvalBindingState,
+  EvalEvidenceAnchor,
+  EvalImportRunResponse,
+  EvalOutcome,
+  EvalSuiteResponse,
+  EvalVariantSlot,
   HarnessSnapshot,
   HookContractRequest,
   HookContractResponse,
@@ -7,6 +13,8 @@ import type {
   ItemContentResponse,
   McpSchemaCostRequest,
   McpSchemaCostResponse,
+  RubricCriterion,
+  TranscriptRunTelemetry,
 } from "../core/types.js";
 
 let sessionToken: string | null = null;
@@ -167,4 +175,130 @@ export async function simulateMcpTaxApi(req: McpSchemaCostRequest): Promise<McpS
     throw new Error(await readErrorMessage(res, "MCP スキーマ計測に失敗しました"));
   }
   return (await res.json()) as McpSchemaCostResponse;
+}
+
+export async function fetchEvalSuiteApi(): Promise<EvalSuiteResponse> {
+  const res = await fetch("/api/eval/suite", {
+    method: "GET",
+    headers: authHeaders(),
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "Eval データの取得に失敗しました"));
+  }
+  return (await res.json()) as EvalSuiteResponse;
+}
+
+export async function pinEvalVariantApi(req: {
+  expectedRevision: number;
+  slot: EvalVariantSlot;
+  snapshotId: string;
+}): Promise<EvalSuiteResponse> {
+  const res = await fetch("/api/eval/variants/pin", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(req),
+    cache: "no-store",
+  });
+  if (res.status === 409) {
+    throw new StaleSnapshotError(
+      await readErrorMessage(res, "リビジョン競合または古いスナップショット"),
+    );
+  }
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "Variant 固定に失敗しました"));
+  }
+  return (await res.json()) as EvalSuiteResponse;
+}
+
+export async function importEvalRunApi(req: {
+  expectedRevision: number;
+  caseId: string;
+  variant: EvalVariantSlot | null;
+  bindingState: EvalBindingState;
+  manifestHash: string | null;
+  telemetry: TranscriptRunTelemetry;
+}): Promise<EvalImportRunResponse> {
+  const res = await fetch("/api/eval/runs/import", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(req),
+    cache: "no-store",
+  });
+  if (res.status === 409) {
+    throw new StaleSnapshotError(await readErrorMessage(res, "リビジョン競合が発生しました"));
+  }
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "実行記録インポートに失敗しました"));
+  }
+  return (await res.json()) as EvalImportRunResponse;
+}
+
+export async function updateEvalRunApi(
+  runId: string,
+  req: {
+    expectedRevision: number;
+    caseId?: string;
+    variant?: EvalVariantSlot | null;
+    bindingState?: EvalBindingState;
+    manifestHash?: string | null;
+    outcome?: EvalOutcome;
+    evidenceAnchors?: EvalEvidenceAnchor[];
+    failureTags?: string[];
+    rootCauseNote?: string;
+    rubricVersion?: number | null;
+    rubricChecks?: Record<string, boolean | null>;
+  },
+): Promise<EvalSuiteResponse> {
+  const res = await fetch(`/api/eval/runs/${encodeURIComponent(runId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(req),
+    cache: "no-store",
+  });
+  if (res.status === 409) {
+    throw new StaleSnapshotError(await readErrorMessage(res, "リビジョン競合が発生しました"));
+  }
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "実行記録の更新に失敗しました"));
+  }
+  return (await res.json()) as EvalSuiteResponse;
+}
+
+export async function deleteEvalRunApi(
+  runId: string,
+  expectedRevision: number,
+): Promise<EvalSuiteResponse> {
+  const res = await fetch(`/api/eval/runs/${encodeURIComponent(runId)}`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ expectedRevision }),
+    cache: "no-store",
+  });
+  if (res.status === 409) {
+    throw new StaleSnapshotError(await readErrorMessage(res, "リビジョン競合が発生しました"));
+  }
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "実行記録の削除に失敗しました"));
+  }
+  return (await res.json()) as EvalSuiteResponse;
+}
+
+export async function createRubricVersionApi(req: {
+  expectedRevision: number;
+  criteria: RubricCriterion[];
+}): Promise<EvalSuiteResponse> {
+  const res = await fetch("/api/eval/rubrics", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(req),
+    cache: "no-store",
+  });
+  if (res.status === 409) {
+    throw new StaleSnapshotError(await readErrorMessage(res, "リビジョン競合が発生しました"));
+  }
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "Rubric 保存に失敗しました"));
+  }
+  return (await res.json()) as EvalSuiteResponse;
 }

@@ -3,8 +3,8 @@ import type { DiagnosticFinding, HarnessSnapshot } from "../core/types.js";
 import { fetchItemContent, fetchSnapshot, getSessionToken, rescanSnapshot } from "./api.js";
 import { BudgetBlockBar } from "./components/BudgetBlockBar.js";
 import { DiagnosticsList, type SeverityFilter } from "./components/DiagnosticsList.js";
+import { EvaluateView } from "./components/EvaluateView.js";
 import { HeaderBar, type WorkspaceTab } from "./components/HeaderBar.js";
-import { PlannedPhaseView } from "./components/PlannedPhaseView.js";
 import { SimulateView } from "./components/SimulateView.js";
 import { SourceTreePane } from "./components/SourceTreePane.js";
 import { VisualInspectorPane } from "./components/VisualInspectorPane.js";
@@ -198,7 +198,11 @@ export function App() {
           onRescan={() => void loadLiveSnapshot(selectedCwd, includeGlobal, true)}
         />
       ) : (
-        <PlannedPhaseView phase={activeTab} />
+        <EvaluateView
+          snapshot={snapshot}
+          isDemoMode={isDemoMode}
+          onRescan={() => void loadLiveSnapshot(selectedCwd, includeGlobal, true)}
+        />
       )}
     </div>
   );

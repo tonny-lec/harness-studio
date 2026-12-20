@@ -143,7 +143,7 @@ async function detectRepoRoot(startDir: string): Promise<string> {
 }
 
 function printHelp(): void {
-  process.stdout.write(`Harness Studio (Phase 1 & 2: Inspect + Simulate for Antigravity)
+  process.stdout.write(`Harness Studio (Phase 1–3: Inspect + Simulate + Evaluate for Antigravity)
 
 使い方:
   harness-studio inspect [options]    ハーネス構成と診断結果を出力

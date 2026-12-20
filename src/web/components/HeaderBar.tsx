@@ -66,7 +66,6 @@ export function HeaderBar({
             onClick={() => onTabChange("evaluate")}
           >
             Evaluate
-            <span className="phase-tag">Phase 3</span>
           </button>
         </nav>
       </div>

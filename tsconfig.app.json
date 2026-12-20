@@ -18,6 +18,13 @@
     "noEmit": true,
     "jsx": "react-jsx"
   },
-  "include": ["src/main.tsx", "src/vite-env.d.ts", "src/core/types.ts", "src/web"],
+  "include": [
+    "src/main.tsx",
+    "src/vite-env.d.ts",
+    "src/core/types.ts",
+    "src/core/streamingSha256.ts",
+    "src/core/evalComparison.ts",
+    "src/web"
+  ],
   "exclude": ["src/**/*.test.ts"]
 }

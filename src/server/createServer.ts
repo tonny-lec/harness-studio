@@ -10,9 +10,23 @@ import { simulateMcpSchemaCost } from "../adapters/agy/simulateMcpTax.js";
 import type { HarnessAdapter, InspectResult } from "../core/adapter.js";
 import { BoundedReader } from "../core/boundedReader.js";
 import type { AgyHookEvent, ItemContentResponse } from "../core/types.js";
+import {
+  EvalNotFoundError,
+  EvalStore,
+  EvalValidationError,
+  RevisionConflictError,
+  sanitizeAnchors,
+  sanitizeBindingState,
+  sanitizeCriteriaInput,
+  sanitizeOutcome,
+  sanitizeTags,
+  sanitizeTelemetry,
+  sanitizeVariant,
+} from "./evalStore.js";
 
 const MAX_POST_BODY_BYTES = 16_384;
 const MAX_CONTRACT_BODY_BYTES = 65_536;
+const MAX_EVAL_IMPORT_BODY_BYTES = 262_144;
 const MAX_MCP_BODY_BYTES = 1_048_576;
 const MAX_CACHED_SNAPSHOTS = 20;
 
@@ -42,6 +56,7 @@ export interface HarnessServerOptions {
   defaultCwd: string;
   globalRoot: string | null;
   cliSettingsPath?: string | null;
+  evalStorageRoot?: string;
   defaultIncludeGlobal: boolean;
   staticDir: string;
   port?: number;
@@ -234,7 +249,33 @@ export function createHarnessServer(options: HarnessServerOptions): HarnessServe
   const token = options.token ?? crypto.randomBytes(32).toString("hex");
   const cache = new Map<string, InspectResult>();
   const snapshotById = new Map<string, InspectResult>();
+  const evalStore = new EvalStore({
+    repoRoot: options.repoRoot,
+    evalStorageRoot: options.evalStorageRoot,
+  });
   let boundPort = options.port ?? 0;
+
+  const sendEvalError = (res: http.ServerResponse, err: unknown, fallback: string) => {
+    if (err instanceof RevisionConflictError) {
+      sendJson(res, 409, { error: err.message });
+      return;
+    }
+    if (err instanceof EvalNotFoundError) {
+      sendJson(res, 404, { error: err.message });
+      return;
+    }
+    if (err instanceof EvalValidationError) {
+      sendJson(res, 400, { error: err.message });
+      return;
+    }
+    sendJson(res, 400, { error: err instanceof Error ? err.message : fallback });
+  };
+
+  const checkEvalMutationFetchSite = (req: http.IncomingMessage): boolean => {
+    const fetchSite = req.headers["sec-fetch-site"];
+    if (fetchSite === undefined) return true;
+    return fetchSite === "same-origin" || fetchSite === "none";
+  };
 
   const inspectKey = (cwd: string, includeGlobal: boolean) => `${includeGlobal ? "G" : "W"}:${cwd}`;
 
@@ -525,6 +566,213 @@ export function createHarnessServer(options: HarnessServerOptions): HarnessServe
           sendJson(res, 400, {
             error: err instanceof Error ? err.message : "MCP スキーマ計測に失敗しました。",
           });
+        }
+        return;
+      }
+
+      if (pathname === "/api/eval/suite" && method === "GET") {
+        try {
+          const [storagePathDisplay, suite] = await Promise.all([
+            evalStore.getStorageDisplayPath(),
+            evalStore.readSuite(),
+          ]);
+          sendJson(res, 200, { storagePathDisplay, suite });
+        } catch (err) {
+          sendEvalError(res, err, "Eval データの読取に失敗しました。");
+        }
+        return;
+      }
+
+      if (pathname.startsWith("/api/eval/") && method !== "GET" && method !== "HEAD") {
+        if (!checkEvalMutationFetchSite(req)) {
+          sendJson(res, 403, { error: "クロスサイト変更リクエストは拒否されました。" });
+          return;
+        }
+      }
+
+      if (pathname === "/api/eval/variants/pin" && method === "POST") {
+        const body = await readJsonBody(req, MAX_POST_BODY_BYTES, true);
+        if (!body.ok) {
+          sendJson(res, body.status, { error: body.error }, body.closeAfter);
+          return;
+        }
+        const expectedRevision =
+          typeof body.data.expectedRevision === "number" ? body.data.expectedRevision : -1;
+        const slot = body.data.slot === "A" || body.data.slot === "B" ? body.data.slot : null;
+        const snapshotId = typeof body.data.snapshotId === "string" ? body.data.snapshotId : "";
+        if (!slot) {
+          sendJson(res, 400, { error: "slot は A または B が必須です。" });
+          return;
+        }
+        const cached = snapshotById.get(snapshotId);
+        if (!cached) {
+          sendJson(res, 409, {
+            error: "スナップショットが古いか存在しません。Rescan 後に再実行してください。",
+          });
+          return;
+        }
+        try {
+          const [storagePathDisplay, suite] = await Promise.all([
+            evalStore.getStorageDisplayPath(),
+            evalStore.pinVariant({
+              expectedRevision,
+              slot,
+              manifest: cached.snapshot.manifest,
+            }),
+          ]);
+          sendJson(res, 200, { storagePathDisplay, suite });
+        } catch (err) {
+          sendEvalError(res, err, "Variant の固定に失敗しました。");
+        }
+        return;
+      }
+
+      if (pathname === "/api/eval/runs/import" && method === "POST") {
+        const body = await readJsonBody(req, MAX_EVAL_IMPORT_BODY_BYTES, true);
+        if (!body.ok) {
+          sendJson(res, body.status, { error: body.error }, body.closeAfter);
+          return;
+        }
+        const expectedRevision =
+          typeof body.data.expectedRevision === "number" ? body.data.expectedRevision : -1;
+        const caseId = typeof body.data.caseId === "string" ? body.data.caseId : "";
+        try {
+          const variant = sanitizeVariant(body.data.variant);
+          const bindingState = sanitizeBindingState(body.data.bindingState);
+          const manifestHash =
+            typeof body.data.manifestHash === "string" && body.data.manifestHash.trim()
+              ? body.data.manifestHash.trim().slice(0, 64)
+              : null;
+          const telemetry = sanitizeTelemetry(body.data.telemetry);
+          const [storagePathDisplay, imported] = await Promise.all([
+            evalStore.getStorageDisplayPath(),
+            evalStore.importRun({
+              expectedRevision,
+              caseId,
+              variant,
+              bindingState,
+              manifestHash,
+              telemetry,
+            }),
+          ]);
+          sendJson(res, 200, {
+            storagePathDisplay,
+            suite: imported.suite,
+            runId: imported.runId,
+            deduplicated: imported.deduplicated,
+          });
+        } catch (err) {
+          sendEvalError(res, err, "実行記録のインポートに失敗しました。");
+        }
+        return;
+      }
+
+      if (pathname.startsWith("/api/eval/runs/") && (method === "PATCH" || method === "DELETE")) {
+        const runId = pathname.slice("/api/eval/runs/".length);
+        if (!/^run_[0-9a-f]{16}$/.test(runId)) {
+          sendJson(res, 400, { error: "無効な runId です。" });
+          return;
+        }
+        if (method === "DELETE") {
+          const body = await readJsonBody(req, MAX_POST_BODY_BYTES, true);
+          if (!body.ok) {
+            sendJson(res, body.status, { error: body.error }, body.closeAfter);
+            return;
+          }
+          const expectedRevision =
+            typeof body.data.expectedRevision === "number" ? body.data.expectedRevision : -1;
+          try {
+            const [storagePathDisplay, suite] = await Promise.all([
+              evalStore.getStorageDisplayPath(),
+              evalStore.deleteRun({ expectedRevision, runId }),
+            ]);
+            sendJson(res, 200, { storagePathDisplay, suite });
+          } catch (err) {
+            sendEvalError(res, err, "実行記録の削除に失敗しました。");
+          }
+          return;
+        }
+
+        const body = await readJsonBody(req, MAX_CONTRACT_BODY_BYTES, true);
+        if (!body.ok) {
+          sendJson(res, body.status, { error: body.error }, body.closeAfter);
+          return;
+        }
+        const expectedRevision =
+          typeof body.data.expectedRevision === "number" ? body.data.expectedRevision : -1;
+        try {
+          const patch: Parameters<EvalStore["updateRun"]>[0]["patch"] = {};
+          if (body.data.caseId !== undefined) {
+            patch.caseId = typeof body.data.caseId === "string" ? body.data.caseId : "";
+          }
+          if (body.data.variant !== undefined) {
+            patch.variant = sanitizeVariant(body.data.variant);
+          }
+          if (body.data.bindingState !== undefined) {
+            patch.bindingState = sanitizeBindingState(body.data.bindingState);
+          }
+          if (body.data.manifestHash !== undefined) {
+            patch.manifestHash =
+              typeof body.data.manifestHash === "string" && body.data.manifestHash.trim()
+                ? body.data.manifestHash.trim().slice(0, 64)
+                : null;
+          }
+          if (body.data.outcome !== undefined) {
+            patch.outcome = sanitizeOutcome(body.data.outcome);
+          }
+          if (body.data.evidenceAnchors !== undefined) {
+            patch.evidenceAnchors = sanitizeAnchors(body.data.evidenceAnchors);
+          }
+          if (body.data.failureTags !== undefined) {
+            patch.failureTags = sanitizeTags(body.data.failureTags);
+          }
+          if (body.data.rootCauseNote !== undefined) {
+            patch.rootCauseNote =
+              typeof body.data.rootCauseNote === "string" ? body.data.rootCauseNote : "";
+          }
+          if (body.data.rubricVersion !== undefined) {
+            patch.rubricVersion =
+              typeof body.data.rubricVersion === "number" &&
+              Number.isInteger(body.data.rubricVersion)
+                ? body.data.rubricVersion
+                : null;
+          }
+          if (body.data.rubricChecks !== undefined && isRecord(body.data.rubricChecks)) {
+            const checks: Record<string, boolean | null> = {};
+            for (const [k, v] of Object.entries(body.data.rubricChecks)) {
+              if (typeof v === "boolean" || v === null) checks[k] = v;
+            }
+            patch.rubricChecks = checks;
+          }
+
+          const [storagePathDisplay, suite] = await Promise.all([
+            evalStore.getStorageDisplayPath(),
+            evalStore.updateRun({ expectedRevision, runId, patch }),
+          ]);
+          sendJson(res, 200, { storagePathDisplay, suite });
+        } catch (err) {
+          sendEvalError(res, err, "実行記録の更新に失敗しました。");
+        }
+        return;
+      }
+
+      if (pathname === "/api/eval/rubrics" && method === "POST") {
+        const body = await readJsonBody(req, MAX_CONTRACT_BODY_BYTES, true);
+        if (!body.ok) {
+          sendJson(res, body.status, { error: body.error }, body.closeAfter);
+          return;
+        }
+        const expectedRevision =
+          typeof body.data.expectedRevision === "number" ? body.data.expectedRevision : -1;
+        try {
+          const criteria = sanitizeCriteriaInput(body.data.criteria);
+          const [storagePathDisplay, suite] = await Promise.all([
+            evalStore.getStorageDisplayPath(),
+            evalStore.createRubricVersion({ expectedRevision, criteria }),
+          ]);
+          sendJson(res, 200, { storagePathDisplay, suite });
+        } catch (err) {
+          sendEvalError(res, err, "Rubric の保存に失敗しました。");
         }
         return;
       }

@@ -13,6 +13,8 @@ import type {
   BudgetSegment,
   DiagnosticFinding,
   HarnessItem,
+  HarnessManifest,
+  HarnessManifestItem,
   ItemCategory,
   PrecedenceSlot,
   PrecedenceStep,
@@ -1042,6 +1044,52 @@ export const agyAdapter: HarnessAdapter = {
     }
 
     const snapshotId = `snap_${crypto.randomBytes(12).toString("hex")}`;
+    const coverageStatus = blockedCount > 0 ? ("partial" as const) : ("complete" as const);
+    const manifestItems: HarnessManifestItem[] = [...items]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((it) => {
+        const rawForDigest = contentById.get(it.id);
+        const contentDigest =
+          rawForDigest !== undefined
+            ? crypto.createHash("sha256").update(rawForDigest, "utf8").digest("hex").slice(0, 16)
+            : null;
+        return {
+          id: it.id,
+          category: it.category,
+          name: it.name,
+          displayPath: it.displayPath,
+          scope: it.scope,
+          status: it.status,
+          disclosure: it.disclosure,
+          bytes: it.bytes,
+          expandedBytes: it.expandedBytes,
+          truncated: it.truncated,
+          estimatedTokens: it.estimatedTokens,
+          budgetDisposition: it.budgetDisposition,
+          contentDigest,
+        };
+      });
+
+    const canonicalManifestBody = {
+      manifestVersion: 1 as const,
+      adapterId: AGY_ADAPTER_ID,
+      repoName: path.basename(realRepoRoot),
+      targetCwd: targetCwdDisplay,
+      includeGlobal: effectiveIncludeGlobal,
+      coverageStatus,
+      budgetCapTokens: AGY_RULES_BUDGET_TOKENS,
+      budgetUsedTokens: totalInlineTokens,
+      items: manifestItems,
+    };
+    const manifestHash = crypto
+      .createHash("sha256")
+      .update(JSON.stringify(canonicalManifestBody), "utf8")
+      .digest("hex")
+      .slice(0, 16);
+    const manifest: HarnessManifest = {
+      ...canonicalManifestBody,
+      manifestHash,
+    };
 
     return {
       snapshot: {
@@ -1055,7 +1103,7 @@ export const agyAdapter: HarnessAdapter = {
         includeGlobal: effectiveIncludeGlobal,
         globalAvailable,
         coverage: {
-          status: blockedCount > 0 ? "partial" : "complete",
+          status: coverageStatus,
           blockedCount,
           notes: coverageNotes,
         },
@@ -1069,6 +1117,7 @@ export const agyAdapter: HarnessAdapter = {
         },
         items,
         diagnostics,
+        manifest,
       },
       contentById,
       hookHandlers,

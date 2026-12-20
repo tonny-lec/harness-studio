@@ -14,7 +14,8 @@ async function setupFixture(opts?: { withCliSettings?: boolean }) {
   const repo = await fs.mkdtemp(path.join(os.tmpdir(), "hs-srv-repo-"));
   const staticDir = await fs.mkdtemp(path.join(os.tmpdir(), "hs-srv-dist-"));
   const cliDir = await fs.mkdtemp(path.join(os.tmpdir(), "hs-srv-cli-"));
-  tempDirs.push(repo, staticDir, cliDir);
+  const evalRoot = await fs.mkdtemp(path.join(os.tmpdir(), "hs-srv-eval-"));
+  tempDirs.push(repo, staticDir, cliDir, evalRoot);
 
   await fs.writeFile(path.join(repo, "AGENTS.md"), "# Test Rules\nHello.\n", "utf8");
   await fs.mkdir(path.join(repo, ".agents"), { recursive: true });
@@ -64,6 +65,7 @@ async function setupFixture(opts?: { withCliSettings?: boolean }) {
     defaultCwd: ".",
     globalRoot: null,
     cliSettingsPath,
+    evalStorageRoot: evalRoot,
     defaultIncludeGlobal: false,
     staticDir,
     port: 0,
@@ -350,5 +352,126 @@ describe("createHarnessServer security & API contract", () => {
     const mcpJson = JSON.parse(mcpRes.body);
     expect(mcpJson.tokenizer).toBe("bpe-o200k_base");
     expect(mcpJson.deltaEagerTokens).toBeGreaterThan(0);
+  });
+
+  it("supports Phase 3 eval endpoints with CAS revision, manifest pinning, and cross-site guard", async () => {
+    const srv = await setupFixture();
+    const port = srv.getPort();
+    const authHeaders = { Authorization: `Bearer ${srv.token}` };
+    const jsonHeaders = { ...authHeaders, "Content-Type": "application/json" };
+
+    const snapRes = await rawRequest({ port, path: "/api/snapshot?cwd=.", headers: authHeaders });
+    const snap = JSON.parse(snapRes.body) as HarnessSnapshot;
+    expect(snap.manifest.manifestHash).toMatch(/^[0-9a-f]{16}$/);
+
+    // GET empty suite
+    const suite0 = await rawRequest({ port, path: "/api/eval/suite", headers: authHeaders });
+    expect(suite0.status).toBe(200);
+    expect(JSON.parse(suite0.body).suite.revision).toBe(0);
+
+    // Cross-site mutation rejected
+    const crossSite = await rawRequest({
+      port,
+      path: "/api/eval/variants/pin",
+      method: "POST",
+      headers: { ...jsonHeaders, "Sec-Fetch-Site": "cross-site" },
+      body: JSON.stringify({ expectedRevision: 0, slot: "A", snapshotId: snap.snapshotId }),
+    });
+    expect(crossSite.status).toBe(403);
+
+    // Pin variant A
+    const pinRes = await rawRequest({
+      port,
+      path: "/api/eval/variants/pin",
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({ expectedRevision: 0, slot: "A", snapshotId: snap.snapshotId }),
+    });
+    expect(pinRes.status).toBe(200);
+    expect(JSON.parse(pinRes.body).suite.revision).toBe(1);
+
+    // Import run
+    const importRes = await rawRequest({
+      port,
+      path: "/api/eval/runs/import",
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        expectedRevision: 1,
+        caseId: "case-01",
+        variant: "A",
+        bindingState: "manually_attested",
+        manifestHash: snap.manifest.manifestHash,
+        telemetry: {
+          transcriptSha256: "c".repeat(64),
+          fileName: "c1.jsonl",
+          byteSize: 200,
+          totalLines: 2,
+          malformedLines: 0,
+          skippedOversizedLines: 0,
+          truncatedStepCount: 0,
+          models: ["gemini-4-neon-high"],
+          inputTokens: 100,
+          cacheReadTokens: 20,
+          outputTokens: 10,
+          toolCallCount: 1,
+          nonZeroExitCount: 0,
+          observedElapsedMs: 1000,
+          steps: [],
+        },
+      }),
+    });
+    expect(importRes.status).toBe(200);
+    const { runId, suite: s2 } = JSON.parse(importRes.body);
+    expect(s2.revision).toBe(2);
+
+    // Stale revision rejected with 409
+    const conflict = await rawRequest({
+      port,
+      path: `/api/eval/runs/${runId}`,
+      method: "PATCH",
+      headers: jsonHeaders,
+      body: JSON.stringify({ expectedRevision: 1, outcome: "pass" }),
+    });
+    expect(conflict.status).toBe(409);
+
+    // Update run outcome & tags
+    const patchRes = await rawRequest({
+      port,
+      path: `/api/eval/runs/${runId}`,
+      method: "PATCH",
+      headers: jsonHeaders,
+      body: JSON.stringify({ expectedRevision: 2, outcome: "fail", failureTags: ["rule_ignored"] }),
+    });
+    expect(patchRes.status).toBe(200);
+    expect(JSON.parse(patchRes.body).suite.revision).toBe(3);
+
+    // Create rubric version
+    const rubricRes = await rawRequest({
+      port,
+      path: "/api/eval/rubrics",
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        expectedRevision: 3,
+        criteria: [{ title: "rule_ignored を再発させない", promotedFromTag: "rule_ignored" }],
+      }),
+    });
+    expect(rubricRes.status).toBe(200);
+    expect(JSON.parse(rubricRes.body).suite.rubricVersions).toHaveLength(1);
+
+    // Delete run
+    const delRes = await rawRequest({
+      port,
+      path: `/api/eval/runs/${runId}`,
+      method: "DELETE",
+      headers: {
+        ...jsonHeaders,
+        "Content-Length": String(Buffer.byteLength(JSON.stringify({ expectedRevision: 4 }))),
+      },
+      body: JSON.stringify({ expectedRevision: 4 }),
+    });
+    expect(delRes.status, delRes.body).toBe(200);
+    expect(JSON.parse(delRes.body).suite.runs).toHaveLength(0);
   });
 });
