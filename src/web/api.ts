@@ -55,15 +55,19 @@ async function readErrorMessage(res: Response, fallback: string): Promise<string
   return `${fallback} (HTTP ${res.status})`;
 }
 
-export async function fetchSnapshot(params: {
-  cwd: string;
-  includeGlobal: boolean;
+export async function fetchSnapshot(params?: {
+  cwd?: string;
+  includeGlobal?: boolean;
 }): Promise<HarnessSnapshot> {
-  const qs = new URLSearchParams({
-    cwd: params.cwd,
-    includeGlobal: String(params.includeGlobal),
-  });
-  const res = await fetch(`/api/snapshot?${qs.toString()}`, {
+  const qs = new URLSearchParams();
+  if (params?.cwd !== undefined) {
+    qs.set("cwd", params.cwd);
+  }
+  if (params?.includeGlobal !== undefined) {
+    qs.set("includeGlobal", String(params.includeGlobal));
+  }
+  const query = qs.toString();
+  const res = await fetch(query ? `/api/snapshot?${query}` : "/api/snapshot", {
     method: "GET",
     headers: authHeaders(),
     cache: "no-store",

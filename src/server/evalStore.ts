@@ -310,7 +310,9 @@ export class EvalStore {
 
   private async ensureSafeStorageDir(repoDir: string, suitePath: string): Promise<void> {
     const rootParent = path.dirname(this.evalStorageRoot);
-    await this.assertNoSymlinkOrForeignOwner(rootParent, false);
+    if (path.basename(rootParent) === ".harness-studio") {
+      await this.assertNoSymlinkOrForeignOwner(rootParent, false);
+    }
     await this.assertNoSymlinkOrForeignOwner(this.evalStorageRoot, false);
     await fs.mkdir(this.evalStorageRoot, { recursive: true, mode: 0o700 });
     await this.assertNoSymlinkOrForeignOwner(this.evalStorageRoot, true);

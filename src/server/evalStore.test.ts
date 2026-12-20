@@ -114,4 +114,26 @@ describe("EvalStore", () => {
     const store = new EvalStore({ repoRoot: repo, evalStorageRoot: symRoot });
     await expect(store.readSuite()).rejects.toThrow(/シンボリックリンク/);
   });
+
+  it("succeeds directly under temp dir and still rejects symlinked repoDir or suite.json", async () => {
+    const repo = await fs.mkdtemp(path.join(os.tmpdir(), "hs-es-repo-"));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "hs-es-direct-"));
+    const externalTarget = await fs.mkdtemp(path.join(os.tmpdir(), "hs-es-ext-"));
+    tempDirs.push(repo, root, externalTarget);
+
+    const store = new EvalStore({ repoRoot: repo, evalStorageRoot: root });
+    const initial = await store.readSuite();
+    expect(initial.revision).toBe(0);
+
+    const repoDir = path.join(root, initial.repoHash);
+    await fs.symlink(externalTarget, repoDir);
+    await expect(store.readSuite()).rejects.toThrow(/シンボリックリンク/);
+
+    await fs.unlink(repoDir);
+    await fs.mkdir(repoDir, { mode: 0o700 });
+    const externalSuite = path.join(externalTarget, "suite.json");
+    await fs.writeFile(externalSuite, "{}", "utf8");
+    await fs.symlink(externalSuite, path.join(repoDir, "suite.json"));
+    await expect(store.readSuite()).rejects.toThrow(/シンボリックリンク/);
+  });
 });

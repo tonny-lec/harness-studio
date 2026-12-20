@@ -110,6 +110,17 @@ export function AbComparisonPane({
               <strong>{comparison.pairedCount}</strong>
             </div>
             <div>
+              <span>旧マニフェスト除外</span>
+              <span
+                style={{
+                  color: comparison.staleManifestCount > 0 ? "var(--warning)" : undefined,
+                  fontWeight: comparison.staleManifestCount > 0 ? 600 : undefined,
+                }}
+              >
+                {comparison.staleManifestCount}
+              </span>
+            </div>
+            <div>
               <span>片側欠損</span>
               <span>{comparison.oneSidedMissingCount}</span>
             </div>

@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { MAX_LINE_BYTES, parseTranscriptText } from "./transcriptParser.js";
+import { MAX_LINE_BYTES, parseTranscriptStream, parseTranscriptText } from "./transcriptParser.js";
 
 describe("parseTranscriptText", () => {
   it("parses real Antigravity JSONL shape without retaining raw prompt/thinking/output in telemetry", async () => {
@@ -69,5 +70,86 @@ describe("parseTranscriptText", () => {
     expect(parsed.telemetry.skippedOversizedLines).toBe(1);
     expect(parsed.telemetry.steps).toHaveLength(1);
     expect(parsed.telemetry.steps[0].stepIndex).toBe(1);
+  });
+});
+
+function chunkedStream(bytes: Uint8Array, sizes: number[]): ReadableStream<Uint8Array> {
+  let offset = 0;
+  let sizeIdx = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= bytes.byteLength) {
+        controller.close();
+        return;
+      }
+      const step = sizes[sizeIdx % sizes.length];
+      sizeIdx += 1;
+      const end = Math.min(offset + step, bytes.byteLength);
+      controller.enqueue(bytes.slice(offset, end));
+      offset = end;
+    },
+  });
+}
+
+describe("parseTranscriptStream", () => {
+  it("handles multi-byte UTF-8 and JSON lines split across tiny chunks with progress and exact SHA-256", async () => {
+    const text = [
+      JSON.stringify({
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        created_at: "2026-12-20T00:00:00Z",
+        content: "日本語テスト 🚀 境界分割",
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        created_at: "2026-12-20T00:00:12Z",
+        model: "gemini-4-neon-high",
+        input_tokens: 420,
+        cache_read_tokens: 80,
+        output_tokens: 55,
+        tool_calls: [{ name: "read_file" }],
+      }),
+    ].join("\n");
+
+    const bytes = new TextEncoder().encode(text);
+    const expectedSha = createHash("sha256").update(bytes).digest("hex");
+    const progress: Array<[number, number]> = [];
+
+    const parsed = await parseTranscriptStream({
+      stream: chunkedStream(bytes, [5, 7, 13, 17]),
+      fileName: "stream.jsonl",
+      byteSize: bytes.byteLength,
+      onProgress: (read, total) => progress.push([read, total]),
+    });
+
+    expect(parsed.telemetry.transcriptSha256).toBe(expectedSha);
+    expect(parsed.telemetry.byteSize).toBe(bytes.byteLength);
+    expect(parsed.telemetry.malformedLines).toBe(0);
+    expect(parsed.telemetry.inputTokens).toBe(420);
+    expect(parsed.telemetry.cacheReadTokens).toBe(80);
+    expect(parsed.telemetry.outputTokens).toBe(55);
+    expect(parsed.telemetry.toolCallCount).toBe(1);
+    expect(parsed.telemetry.observedElapsedMs).toBe(12_000);
+    expect(parsed.ephemeralSteps[0].excerpt).toBe("日本語テスト 🚀 境界分割");
+    expect(progress.length).toBeGreaterThan(1);
+    expect(progress[progress.length - 1]).toEqual([bytes.byteLength, bytes.byteLength]);
+  });
+
+  it("aborts cleanly when AbortSignal is already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const bytes = new TextEncoder().encode('{"step_index":0}\n');
+
+    await expect(
+      parseTranscriptStream({
+        stream: chunkedStream(bytes, [5]),
+        fileName: "aborted.jsonl",
+        byteSize: bytes.byteLength,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow(/キャンセル/);
   });
 });

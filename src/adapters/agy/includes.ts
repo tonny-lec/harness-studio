@@ -4,7 +4,7 @@ import type { IncludeSegment } from "../../core/types.js";
 import { utf8ByteLength } from "../../core/tokens.js";
 import { AGY_MAX_INCLUDE_DEPTH } from "./constants.js";
 
-const INCLUDE_PATTERN = /@\[([^\]\r\n]+)\]\(([^)\r\n]+)\)/g;
+const INCLUDE_PATTERN_SOURCE = "@\\[([^\\]\\r\\n]+)\\]\\(([^)\\r\\n]+)\\)";
 
 export interface IncludeExpansionResult {
   expandedText: string;
@@ -96,10 +96,10 @@ export async function expandRuleIncludes(params: {
         continue;
       }
 
-      INCLUDE_PATTERN.lastIndex = 0;
+      const includePattern = new RegExp(INCLUDE_PATTERN_SOURCE, "g");
       let cursor = 0;
       let match: RegExpExecArray | null;
-      while ((match = INCLUDE_PATTERN.exec(chunk.text)) !== null) {
+      while ((match = includePattern.exec(chunk.text)) !== null) {
         output += chunk.text.slice(cursor, match.index);
         cursor = match.index + match[0].length;
 

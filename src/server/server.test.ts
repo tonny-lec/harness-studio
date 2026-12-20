@@ -10,7 +10,12 @@ import { createHarnessServer, type HarnessServerInstance } from "./createServer.
 const tempDirs: string[] = [];
 const servers: HarnessServerInstance[] = [];
 
-async function setupFixture(opts?: { withCliSettings?: boolean }) {
+async function setupFixture(opts?: {
+  withCliSettings?: boolean;
+  defaultCwd?: string;
+  defaultIncludeGlobal?: boolean;
+  withSubPkg?: boolean;
+}) {
   const repo = await fs.mkdtemp(path.join(os.tmpdir(), "hs-srv-repo-"));
   const staticDir = await fs.mkdtemp(path.join(os.tmpdir(), "hs-srv-dist-"));
   const cliDir = await fs.mkdtemp(path.join(os.tmpdir(), "hs-srv-cli-"));
@@ -18,6 +23,14 @@ async function setupFixture(opts?: { withCliSettings?: boolean }) {
   tempDirs.push(repo, staticDir, cliDir, evalRoot);
 
   await fs.writeFile(path.join(repo, "AGENTS.md"), "# Test Rules\nHello.\n", "utf8");
+  if (opts?.withSubPkg) {
+    await fs.mkdir(path.join(repo, "packages", "app"), { recursive: true });
+    await fs.writeFile(
+      path.join(repo, "packages", "app", "AGENTS.md"),
+      "# Sub Rules\nApp.\n",
+      "utf8",
+    );
+  }
   await fs.mkdir(path.join(repo, ".agents"), { recursive: true });
   await fs.writeFile(
     path.join(repo, ".agents", "hooks.json"),
@@ -62,11 +75,11 @@ async function setupFixture(opts?: { withCliSettings?: boolean }) {
   const srv = createHarnessServer({
     adapter: agyAdapter,
     repoRoot: repo,
-    defaultCwd: ".",
+    defaultCwd: opts?.defaultCwd ?? ".",
     globalRoot: null,
     cliSettingsPath,
     evalStorageRoot: evalRoot,
-    defaultIncludeGlobal: false,
+    defaultIncludeGlobal: opts?.defaultIncludeGlobal ?? false,
     staticDir,
     port: 0,
   });
@@ -457,5 +470,23 @@ describe("createHarnessServer security & API contract", () => {
     });
     expect(delRes.status, delRes.body).toBe(200);
     expect(JSON.parse(delRes.body).suite.runs).toHaveLength(0);
+  });
+
+  it("honors server defaultCwd and defaultIncludeGlobal when GET /api/snapshot has no query params", async () => {
+    const srv = await setupFixture({
+      withSubPkg: true,
+      defaultCwd: "packages/app",
+      defaultIncludeGlobal: false,
+    });
+    const port = srv.getPort();
+    const res = await rawRequest({
+      port,
+      path: "/api/snapshot",
+      headers: { Authorization: `Bearer ${srv.token}` },
+    });
+    expect(res.status).toBe(200);
+    const snap = JSON.parse(res.body) as HarnessSnapshot;
+    expect(snap.targetCwd).toBe("packages/app");
+    expect(snap.includeGlobal).toBe(false);
   });
 });

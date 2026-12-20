@@ -130,11 +130,15 @@ export function computeAbComparison(suite: EvalSuiteState): AbComparisonReport {
     byCase.set(run.caseId, list);
   }
 
+  let staleManifestCount = 0;
   let oneSidedMissingCount = 0;
   let unjudgedOrInconclusiveCount = 0;
   let modelMismatchCount = 0;
   let truncatedLogsCount = 0;
   let rubricMismatchCount = 0;
+
+  const pinnedHashA = suite.pinnedVariants.A?.manifestHash ?? null;
+  const pinnedHashB = suite.pinnedVariants.B?.manifestHash ?? null;
 
   const matrix = {
     improved: 0,
@@ -146,8 +150,28 @@ export function computeAbComparison(suite: EvalSuiteState): AbComparisonReport {
   const pairs: PairedCaseComparison[] = [];
 
   for (const [caseId, caseRuns] of byCase.entries()) {
-    const runA = pickLatestRun(caseRuns.filter((r) => r.variant === "A"));
-    const runB = pickLatestRun(caseRuns.filter((r) => r.variant === "B"));
+    const variantARuns = caseRuns.filter((r) => r.variant === "A");
+    const variantBRuns = caseRuns.filter((r) => r.variant === "B");
+
+    const matchingARuns =
+      pinnedHashA !== null
+        ? variantARuns.filter((r) => r.manifestHash === pinnedHashA)
+        : variantARuns;
+    const matchingBRuns =
+      pinnedHashB !== null
+        ? variantBRuns.filter((r) => r.manifestHash === pinnedHashB)
+        : variantBRuns;
+
+    const runA = pickLatestRun(matchingARuns);
+    const runB = pickLatestRun(matchingBRuns);
+
+    const hasStaleA = pinnedHashA !== null && variantARuns.length > 0 && !runA;
+    const hasStaleB = pinnedHashB !== null && variantBRuns.length > 0 && !runB;
+
+    if (hasStaleA || hasStaleB) {
+      staleManifestCount += 1;
+      continue;
+    }
 
     if (!runA || !runB) {
       oneSidedMissingCount += 1;
@@ -238,6 +262,7 @@ export function computeAbComparison(suite: EvalSuiteState): AbComparisonReport {
     isSmallSample: pairs.length < SMALL_SAMPLE_THRESHOLD,
     totalUniqueCases: byCase.size,
     pairedCount: pairs.length,
+    staleManifestCount,
     oneSidedMissingCount,
     unjudgedOrInconclusiveCount,
     matrix,
@@ -324,6 +349,7 @@ export function buildEvalExportJson(
       isSmallSample: comparison.isSmallSample,
       totalUniqueCases: comparison.totalUniqueCases,
       pairedCount: comparison.pairedCount,
+      staleManifestCount: comparison.staleManifestCount,
       oneSidedMissingCount: comparison.oneSidedMissingCount,
       unjudgedOrInconclusiveCount: comparison.unjudgedOrInconclusiveCount,
       matrix: comparison.matrix,
@@ -393,6 +419,7 @@ export function buildEvalExportMarkdown(
     "",
     "## Eligibility Funnel & Confounders",
     "",
+    `- 旧マニフェスト除外: ${comparison.staleManifestCount} 件`,
     `- 片側欠損: ${comparison.oneSidedMissingCount} 件`,
     `- 未判定 / 判定不能: ${comparison.unjudgedOrInconclusiveCount} 件`,
     `- モデル不一致: ${comparison.confounderCounts.modelMismatch} 件`,

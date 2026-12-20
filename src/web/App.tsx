@@ -47,31 +47,45 @@ export function App() {
   const [rawLoading, setRawLoading] = useState(false);
   const [rawError, setRawError] = useState<string | null>(null);
 
-  const loadLiveSnapshot = useCallback(async (cwd: string, withGlobal: boolean, force: boolean) => {
-    if (!getSessionToken()) return;
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const next = force
-        ? await rescanSnapshot({ cwd, includeGlobal: withGlobal })
-        : await fetchSnapshot({ cwd, includeGlobal: withGlobal });
-      setSnapshot(next);
-      setIsDemoMode(false);
-      setSelectedCwd(next.targetCwd);
-      if (force) setContentCache({});
-      const defaults = pickDefaultSelection(next);
-      setSelectedItemId(defaults.itemId);
-      setSelectedFindingId(defaults.findingId);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "スキャン取得に失敗しました。");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadLiveSnapshot = useCallback(
+    async (
+      opts?:
+        | { force: true; cwd: string; includeGlobal: boolean }
+        | { force?: false; cwd?: string; includeGlobal?: boolean },
+    ) => {
+      if (!getSessionToken()) return;
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        const next = opts?.force
+          ? await rescanSnapshot({
+              cwd: opts.cwd,
+              includeGlobal: opts.includeGlobal,
+            })
+          : await fetchSnapshot({
+              cwd: opts?.cwd,
+              includeGlobal: opts?.includeGlobal,
+            });
+        setSnapshot(next);
+        setIsDemoMode(false);
+        setSelectedCwd(next.targetCwd);
+        setIncludeGlobal(next.includeGlobal);
+        if (opts?.force) setContentCache({});
+        const defaults = pickDefaultSelection(next);
+        setSelectedItemId(defaults.itemId);
+        setSelectedFindingId(defaults.findingId);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "スキャン取得に失敗しました。");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (hasServerToken) {
-      void loadLiveSnapshot(".", true, false);
+      void loadLiveSnapshot();
     }
   }, [hasServerToken, loadLiveSnapshot]);
 
@@ -131,13 +145,13 @@ export function App() {
         onTabChange={setActiveTab}
         onCwdChange={(cwd) => {
           setSelectedCwd(cwd);
-          void loadLiveSnapshot(cwd, includeGlobal, false);
+          void loadLiveSnapshot({ cwd, includeGlobal, force: false });
         }}
         onToggleGlobal={(next) => {
           setIncludeGlobal(next);
-          void loadLiveSnapshot(selectedCwd, next, false);
+          void loadLiveSnapshot({ cwd: selectedCwd, includeGlobal: next, force: false });
         }}
-        onRescan={() => void loadLiveSnapshot(selectedCwd, includeGlobal, true)}
+        onRescan={() => void loadLiveSnapshot({ cwd: selectedCwd, includeGlobal, force: true })}
       />
 
       {isDemoMode && (
@@ -195,13 +209,13 @@ export function App() {
         <SimulateView
           snapshot={snapshot}
           isDemoMode={isDemoMode}
-          onRescan={() => void loadLiveSnapshot(selectedCwd, includeGlobal, true)}
+          onRescan={() => void loadLiveSnapshot({ cwd: selectedCwd, includeGlobal, force: true })}
         />
       ) : (
         <EvaluateView
           snapshot={snapshot}
           isDemoMode={isDemoMode}
-          onRescan={() => void loadLiveSnapshot(selectedCwd, includeGlobal, true)}
+          onRescan={() => void loadLiveSnapshot({ cwd: selectedCwd, includeGlobal, force: true })}
         />
       )}
     </div>

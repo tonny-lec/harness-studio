@@ -476,6 +476,7 @@ export interface AbComparisonReport {
   isSmallSample: boolean;
   totalUniqueCases: number;
   pairedCount: number;
+  staleManifestCount: number;
   oneSidedMissingCount: number;
   unjudgedOrInconclusiveCount: number;
   matrix: {

@@ -62,7 +62,7 @@ function makeRun(
     caseId,
     variant,
     bindingState: variant ? "manually_attested" : "unbound",
-    manifestHash: null,
+    manifestHash: opts?.manifestHash ?? null,
     importedAt: "2026-12-20T00:00:00Z",
     telemetry: {
       transcriptSha256: "a".repeat(64),
@@ -142,16 +142,22 @@ describe("evalComparison", () => {
       pinnedVariants: { A: makeManifest("a", 100), B: makeManifest("b", 90) },
       rubricVersions: [],
       runs: [
-        makeRun("1a", "c1", "A", "pass", { inputTokens: 1000 }),
+        makeRun("1a", "c1", "A", "pass", { manifestHash: "a", inputTokens: 1000 }),
         makeRun("1b", "c1", "B", "fail", {
+          manifestHash: "b",
           inputTokens: 1200,
           failureTags: ["rule_ignored", "loop"],
         }),
-        makeRun("2a", "c2", "A", "fail", { inputTokens: null }),
-        makeRun("2b", "c2", "B", "pass", { inputTokens: 900, model: "m2", truncated: 1 }),
-        makeRun("3a", "c3", "A", "pass"),
-        makeRun("3b", "c3", "B", "inconclusive"),
-        makeRun("4a", "c4", "A", "fail", { failureTags: ["rule_ignored"] }),
+        makeRun("2a", "c2", "A", "fail", { manifestHash: "a", inputTokens: null }),
+        makeRun("2b", "c2", "B", "pass", {
+          manifestHash: "b",
+          inputTokens: 900,
+          model: "m2",
+          truncated: 1,
+        }),
+        makeRun("3a", "c3", "A", "pass", { manifestHash: "a" }),
+        makeRun("3b", "c3", "B", "inconclusive", { manifestHash: "b" }),
+        makeRun("4a", "c4", "A", "fail", { manifestHash: "a", failureTags: ["rule_ignored"] }),
       ],
     };
 
@@ -159,6 +165,7 @@ describe("evalComparison", () => {
     expect(report.isSmallSample).toBe(true);
     expect(report.totalUniqueCases).toBe(4);
     expect(report.pairedCount).toBe(2);
+    expect(report.staleManifestCount).toBe(0);
     expect(report.unjudgedOrInconclusiveCount).toBe(1);
     expect(report.oneSidedMissingCount).toBe(1);
     expect(report.matrix).toEqual({ improved: 1, regressed: 1, bothPass: 0, bothFail: 0 });
@@ -197,5 +204,37 @@ describe("evalComparison", () => {
 
     const fullMd = buildEvalExportMarkdown(suite, { includeSensitiveNotes: true });
     expect(fullMd).toContain("SECRET_NOTE");
+  });
+
+  it("excludes runs with mismatched manifestHash when variants are pinned", () => {
+    const suite: EvalSuiteState = {
+      schemaVersion: 1,
+      repoHash: "r",
+      revision: 2,
+      updatedAt: "2026-12-20T00:00:00Z",
+      pinnedVariants: { A: makeManifest("a", 100), B: makeManifest("b_v2", 85) },
+      rubricVersions: [],
+      runs: [
+        makeRun("1a", "c1", "A", "pass", { manifestHash: "a" }),
+        makeRun("1b_old", "c1", "B", "fail", { manifestHash: "b" }),
+        makeRun("2a", "c2", "A", "fail", { manifestHash: "a" }),
+        makeRun("2b_old", "c2", "B", "fail", {
+          manifestHash: "b",
+          updatedAt: "2026-12-20T00:00:00Z",
+        }),
+        makeRun("2b_new", "c2", "B", "pass", {
+          manifestHash: "b_v2",
+          updatedAt: "2026-12-20T00:01:00Z",
+        }),
+      ],
+    };
+
+    const report = computeAbComparison(suite);
+    expect(report.totalUniqueCases).toBe(2);
+    expect(report.pairedCount).toBe(1);
+    expect(report.staleManifestCount).toBe(1);
+    expect(report.oneSidedMissingCount).toBe(0);
+    expect(report.pairs[0].caseId).toBe("c2");
+    expect(report.pairs[0].runB.id).toBe("2b_new");
   });
 });
